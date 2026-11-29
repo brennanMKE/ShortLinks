@@ -12,8 +12,8 @@ implemented in [`internal/config/config.go`](../internal/config/config.go).
 | `PORT` | optional | `8080` | TCP port the HTTP server binds to. Behind Apache the value should stay at `8080` (the proxy listens on 443). |
 | `BASE_URL` | **required** | — | Fully-qualified base URL of the service (e.g. `https://go.sstools.co`). Used when generating short-link URLs. |
 | `DATABASE_URL` | **required** | — | PostgreSQL connection string (e.g. `postgres://shortlinks:pw@localhost:5432/shortlinks?sslmode=disable`). |
-| `WEBAUTHN_RP_ID` | **required** | — | WebAuthn Relying Party ID — the registerable domain suffix (e.g. `go.sstools.co`). Must match the domain users visit. |
-| `WEBAUTHN_RP_ORIGIN` | **required** | — | WebAuthn Relying Party origin — the full scheme+host (e.g. `https://go.sstools.co`). Must exactly match the browser origin. |
+| `WEBAUTHN_RP_ID` | **required** (not with `PORTIKO_ISSUER`) | — | WebAuthn Relying Party ID — the registerable domain suffix (e.g. `go.sstools.co`). Must match the domain users visit. |
+| `WEBAUTHN_RP_ORIGIN` | **required** (not with `PORTIKO_ISSUER`) | — | WebAuthn Relying Party origin — the full scheme+host (e.g. `https://go.sstools.co`). Must exactly match the browser origin. |
 | `SESSION_SECRET` | **required** | — | 32-byte (64 hex character) random secret used to sign session cookies; it also derives the key that hashes visitor IPs in click records (#0121). Generate with `openssl rand -hex 32`. |
 | `SES_SMTP_HOST` | optional | `""` | AWS SES SMTP hostname (e.g. `email-smtp.us-east-1.amazonaws.com`). Leave blank to disable email delivery. |
 | `SES_SMTP_PORT` | optional | `587` | TCP port for the SES SMTP connection. |
@@ -25,10 +25,12 @@ implemented in [`internal/config/config.go`](../internal/config/config.go).
 | `ADMIN_EMAIL` | **required** | — | Email address of the bootstrap admin user. On first startup with an empty database, this address is pre-authorized as admin when the user completes passkey registration. |
 | `DEFAULT_TIMEZONE` | optional | `UTC` | IANA time zone name (e.g. `America/Los_Angeles`) the reports API (`/api/reports`, #0139) uses to bucket clicks into days when a request has no `tz` parameter. Validated at load: an unknown zone name stops startup with an error naming `DEFAULT_TIMEZONE`. |
 | `PORTIKO_ENABLED` | optional | `false` | Runs the embedded [Portiko](https://github.com/Kolonnade/Portiko) identity provider under `/id` on this instance's own host (#0130). **Off by default**: with it unset or `false` the binary behaves exactly as before, reads no other `PORTIKO_*` value and creates nothing in the database. `true` or `false` only; any other value stops startup. It is refused with `STORAGE=json`. With it on, ShortLinks signs in through the provider (#0132): see [Signing in through Portiko](#signing-in-through-portiko). See [Embedded Portiko provider](#embedded-portiko-provider-id). |
-| `PORTIKO_CRYPTO_KEY` | **required when enabled** | — | 32 bytes as 64 hex characters (or base64). Seals the provider's signing keys and authorization codes. Generate with `openssl rand -hex 32`. Keep it stable: with a different key the provider refuses to start (`cannot decrypt the private key`). |
-| `PORTIKO_CLIENT_SECRET` | **required when enabled** | — | At least 16 characters. The secret ShortLinks itself signs in with; it is registered as the `shortlinks` client on every start. Generate with `openssl rand -hex 32`. |
-| `PORTIKO_DATABASE_URL` | optional | `DATABASE_URL` with `search_path=portiko` | Where the provider keeps its tables. The default is the same database in its own `portiko` schema, created at startup if missing. If you set it, include a `search_path` for a schema of your own (created if missing) or point it at a separate database. |
-| `PORTIKO_TRUSTED_PROXIES` | optional | `""` | Comma-separated IPs or CIDRs whose `X-Forwarded-For` the provider believes, so its rate limits see real client addresses. Behind Apache on the same host set `127.0.0.1,::1`. Unset, the provider logs a warning and every visitor shares the proxy's address. |
+| `PORTIKO_ISSUER` | optional | `""` | Turns on **external mode** (#0194): ShortLinks signs in through a standalone Portiko provider on another host instead of the embedded one. An absolute URL with no trailing slash, query or fragment; `https` required except `http://localhost`, `http://127.0.0.1` and `http://[::1]` (any port). Unset, the binary behaves exactly as before. It cannot be combined with `PORTIKO_ENABLED=true`, and is refused with `STORAGE=json`. See [Signing in through an external Portiko provider](#signing-in-through-an-external-portiko-provider). |
+| `PORTIKO_CLIENT_ID` | **required with `PORTIKO_ISSUER`** | — | The OAuth client id this site signs in with, as the provider's operator registered it. Ignored (with a startup warning) with `PORTIKO_ENABLED=true`: the embedded provider's client id is always `shortlinks`. |
+| `PORTIKO_CRYPTO_KEY` | **required when enabled, or with `PORTIKO_ISSUER`** | — | 32 bytes as 64 hex characters (or base64). Seals the provider's signing keys and authorization codes; in external mode it only derives the keys for ShortLinks' own sessions and sign-in cookies (rotating it signs everyone out). Generate with `openssl rand -hex 32`. Keep it stable: with a different key the provider refuses to start (`cannot decrypt the private key`). |
+| `PORTIKO_CLIENT_SECRET` | **required when enabled, or with `PORTIKO_ISSUER`** | — | At least 16 characters. The secret ShortLinks itself signs in with. Embedded: registered as the `shortlinks` client on every start. External: must equal the secret the provider's operator registered for the client. Generate with `openssl rand -hex 32`. |
+| `PORTIKO_DATABASE_URL` | optional | `DATABASE_URL` with `search_path=portiko` | Embedded only (ignored, with a startup warning, with `PORTIKO_ISSUER`). Where the provider keeps its tables. The default is the same database in its own `portiko` schema, created at startup if missing. If you set it, include a `search_path` for a schema of your own (created if missing) or point it at a separate database. |
+| `PORTIKO_TRUSTED_PROXIES` | optional | `""` | Embedded only (ignored, with a startup warning, with `PORTIKO_ISSUER`). Comma-separated IPs or CIDRs whose `X-Forwarded-For` the provider believes, so its rate limits see real client addresses. Behind Apache on the same host set `127.0.0.1,::1`. Unset, the provider logs a warning and every visitor shares the proxy's address. |
 | `REDIRECT_RATE_PER_MIN` | optional | `120` | Per-client-IP limit on all `GET /u/{key}` requests per minute (#0178). Must be at least 1. |
 | `REDIRECT_MISS_RATE_PER_MIN` | optional | `20` | Stricter per-IP limit on `/u/{key}` requests that answer 404 or 410, per minute, with a burst of half this value (default 10). When it is exhausted, every `/u/*` request from that IP gets `429` with `Retry-After` until it refills, even for live keys. Hits under `REDIRECT_RATE_PER_MIN` are unaffected, so a poster scanned by many people behind one NAT keeps working. 429s are not recorded as clicks. Must be at least 1. |
 
@@ -109,6 +111,91 @@ the other; with the switch off the passkey flows are exactly as before.
   existing user by email (recording the subject), else creates a user (the first
   user, or `ADMIN_EMAIL`, becomes admin) while `registrations_enabled` is true.
 - API tokens (`Authorization: Bearer slk_...`) are unchanged.
+
+---
+
+### Signing in through an external Portiko provider
+
+With `PORTIKO_ISSUER` set (#0194) ShortLinks signs in through a standalone
+Portiko provider on another host, for example `https://accounts.beerbeerbeer.me`
+for `https://go.beerbeerbeer.me`. Nothing of the provider runs in this process:
+no `portiko` schema, no migration, no client registration, no mail, and `/id`
+answers 404. Unset (the default) the instance behaves exactly as before, so
+existing deployments are untouched. One instance runs one sign-in system:
+`PORTIKO_ISSUER` together with `PORTIKO_ENABLED=true` stops startup.
+
+```bash
+BASE_URL=https://go.beerbeerbeer.me
+PORTIKO_ISSUER=https://accounts.beerbeerbeer.me
+PORTIKO_CLIENT_ID=go-beerbeerbeer              # as registered at the provider
+PORTIKO_CLIENT_SECRET=<the secret registered at the provider, 16+ characters>
+PORTIKO_CRYPTO_KEY=<openssl rand -hex 32>      # this site's own; derives its session and cookie keys
+```
+
+`WEBAUTHN_RP_ID` and `WEBAUTHN_RP_ORIGIN` are not needed (the provider owns the
+passkeys). Postgres is still required (sessions live in `rp_sessions`), so
+`STORAGE=json` is refused. `PORTIKO_DATABASE_URL` and `PORTIKO_TRUSTED_PROXIES`
+describe a provider run by this binary, so they are ignored with a warning.
+
+The same routes and guards apply as in embedded mode (see
+[Signing in through Portiko](#signing-in-through-portiko)), and
+`/api/public/home` reports `"portiko": true`, so the SPA uses the redirect
+sign-in.
+
+**What the provider's operator must register** for the client:
+
+| Setting | Value |
+|---|---|
+| Client id | the value of `PORTIKO_CLIENT_ID` |
+| Secret | the value of `PORTIKO_CLIENT_SECRET` |
+| Audience | `BASE_URL` (the site's origin) |
+| Redirect URI | `BASE_URL/auth/portiko/callback` |
+| Post-logout redirect URI | `BASE_URL/` |
+| Back-channel logout URI | `BASE_URL/auth/portiko/backchannel` |
+| Events URI | `BASE_URL/auth/portiko/events` |
+| Allowed scopes | `openid`, `profile`, `email`, `offline_access` (`email` is required: ShortLinks maps a sign-in onto a user by its verified email) |
+| Trust tier | first party (skips the consent screen), if the operator runs both |
+
+With the `portiko` command, `register-client` sets the client id, secret,
+audience and redirect URI; `set-logout-uri` sets the back-channel logout URI and
+`set-events-uri` the events URI; `set-scopes` the scopes. `portiko
+register-client` can't set post-logout redirect URIs yet <!-- TODO(#0194): link Portiko issue -->,
+so that URI is set by the provider's own `RegisterClient` call or by updating the
+`post_logout_redirect_uris` column of its `oauth_clients` table (see
+[dev.md](dev.md#trying-external-mode-locally)).
+
+**Behavior.**
+
+- Users map as before: the token's `sub` goes to `users.subject`; the first
+  sign-in of an unknown subject matches an existing user by verified email, else
+  creates a user (the first user, or `ADMIN_EMAIL`, becomes admin) while
+  `registrations_enabled` is true. Authorization stays in ShortLinks' tables.
+  Note that the provider decides who may create a *provider* account; ShortLinks'
+  `registrations_enabled` only gates who may become a ShortLinks user.
+- `POST /auth/logout` ends the session here and at the provider (RP-initiated
+  logout; the provider tells every site that held a session through back-channel
+  logout) and redirects to `/`.
+- `POST /auth/logout/all` ends the current session at the provider, which
+  back-channels every site, and deletes this site's `rp_sessions` for the
+  subject. It does not call the provider's own `POST /accounts/v1/logout/all`
+  (that needs the browser's provider cookie), so provider sessions in *other*
+  browsers end through the provider's sign-out, not through this button. This
+  is the same as in embedded mode and needs no change for an external issuer.
+- Logout and events tokens are verified against the issuer's published keys; a
+  token signed by any other key, or addressed to another client id, is refused
+  with 400.
+- **Provider unreachable at startup.** ShortLinks does not crash or wait. It
+  serves every route that needs no sign-in (redirects, `/health`, the SPA) while
+  it retries discovery in the background, waiting 1 s, then 2 s, 4 s and so on up
+  to 60 s between attempts, and logging each failure
+  (`portiko: the external provider is not reachable; sign-in answers 503 until it is`).
+  Until it succeeds, `/auth/portiko/*` and `POST /auth/logout*` answer
+  `503` with `Retry-After: 60`, and every route that needs a session answers
+  `503 {"error":"sign_in_unavailable"}` (never an unauthenticated 200). When it
+  succeeds it logs `portiko: signing in through the external provider` and
+  everything works without a restart.
+- A wrong `PORTIKO_CLIENT_ID` or secret is not detected at startup (discovery
+  needs no credentials); it shows as a failed sign-in at the callback.
 
 ---
 

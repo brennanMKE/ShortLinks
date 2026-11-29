@@ -45,6 +45,64 @@ redirect-based sign-in flow (#0133) use the stand-in:
   production. It is a stand-in only; the real provider is exercised in the
   Postgres integration tests (#0132).
 
+## Trying external mode locally
+
+External mode (`PORTIKO_ISSUER`, #0194) needs Postgres and a running Portiko
+provider; the Postgres integration tests (`TEST_DATABASE_URL=... go test -p 1
+./internal/idp ./cmd/shortlinks -run External`; without `TEST_DATABASE_URL` they
+skip) drive a full passkey sign-in against an in-process provider, so use these steps
+when you want to see it in a browser. The provider is a separate process on its
+own origin (`localhost:8200`), ShortLinks runs on `127.0.0.1:8080`, so the two
+have separate cookies, as they would in production.
+
+```bash
+# 1. Build the provider's command from the Portiko module ShortLinks already depends on.
+go build -o /tmp/portiko github.com/Kolonnade/Portiko/cmd/portiko
+
+# 2. A database for the provider (keep it apart from ShortLinks').
+createdb portiko_dev
+export DATABASE_URL='postgres://localhost:5432/portiko_dev?sslmode=disable'
+export ISSUER=http://localhost:8200 WEBAUTHN_RP_ID=localhost WEBAUTHN_RP_ORIGINS=http://localhost:8200
+export DEV_INSECURE=true REGISTRATION=open PORT=8200 CRYPTO_KEY=$(openssl rand -hex 32)
+/tmp/portiko migrate
+
+# 3. Register ShortLinks as a client.
+/tmp/portiko register-client -first-party -scopes openid,profile,email,offline_access \
+  go-dev http://127.0.0.1:8080 http://127.0.0.1:8080/auth/portiko/callback dev-secret-0123456789abcdef
+/tmp/portiko set-logout-uri go-dev http://127.0.0.1:8080/auth/portiko/backchannel
+/tmp/portiko set-events-uri go-dev http://127.0.0.1:8080/auth/portiko/events
+# `portiko register-client` can't set post-logout redirect URIs yet <!-- TODO(#0194): link Portiko issue -->,
+# so set it directly.
+psql "$DATABASE_URL" -c "UPDATE oauth_clients SET post_logout_redirect_uris = ARRAY['http://127.0.0.1:8080/'] WHERE client_id = 'go-dev'"
+
+# 4. Start the provider (leave it running; sign-in codes are printed in its log).
+/tmp/portiko serve
+```
+
+In another terminal, with the repository's Postgres (migrated: `migrate -path
+migrations -database "$SHORTLINKS_DATABASE_URL" up`) as ShortLinks' database:
+
+```bash
+PORT=8080 BASE_URL=http://127.0.0.1:8080 DATABASE_URL="$SHORTLINKS_DATABASE_URL" \
+SESSION_SECRET=$(openssl rand -hex 32) ADMIN_EMAIL=you@example.com \
+PORTIKO_ISSUER=http://localhost:8200 PORTIKO_CLIENT_ID=go-dev \
+PORTIKO_CLIENT_SECRET=dev-secret-0123456789abcdef PORTIKO_CRYPTO_KEY=$(openssl rand -hex 32) \
+go run ./cmd/shortlinks serve
+```
+
+Checked: the log says `portiko: signing in through the external provider`,
+`curl -si http://127.0.0.1:8080/auth/portiko/login` answers `302` to
+`http://localhost:8200/oauth/authorize?...`, following it reaches the
+provider's `/signin` page, `/id/` answers 404 and `/api/public/home` reports
+`"portiko":true`. Open `http://127.0.0.1:8080/` in a browser to sign up with
+`you@example.com` (the one-time code appears in the provider's log) and create
+a passkey; that last browser step is covered by the automated test but was not
+driven by hand. Start ShortLinks before the provider to see the 503 and retry
+behavior (`/auth/portiko/login` answers 503 until the provider is up).
+`http://127.0.0.1` and `localhost` must be used exactly as shown: a passkey is
+bound to the provider's host (`localhost`), and the issuer in the token must
+match `PORTIKO_ISSUER` byte for byte.
+
 ## Built-SPA mode
 
 To test the production embedding (the same `//go:embed` path used in production):

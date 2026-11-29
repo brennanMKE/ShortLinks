@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
 
@@ -112,9 +113,14 @@ func servePostgres(cfg *config.Config) error {
 // Split out of servePostgres so tests can serve the real mux over a test
 // database.
 func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (http.Handler, []string, func(), error) {
-	wa, err := auth.NewWebAuthn(cfg)
-	if err != nil {
-		return nil, nil, nil, err
+	// An external Portiko provider (#0194) owns the passkeys: there is no
+	// WebAuthn relying party here, and the passkey routes are not served.
+	var wa *webauthn.WebAuthn
+	if !cfg.PortikoExternal() {
+		var err error
+		if wa, err = auth.NewWebAuthn(cfg); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 
 	// Choose the mailer: real SES transport when SMTP credentials are present,
@@ -189,7 +195,7 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 	// The sweeper stops with ctx (the process lifetime in production).
 	// The same job prunes expired Idempotency-Key records (#0147).
 	// Built here, ahead of the sweeper, because a purge invalidates its activity cache (#0183).
-	homeH := handlers.NewHomeHandler(store).WithActivity(handlers.PublicActivityFunc(pool, cfg.DefaultTimezone, cfg.BaseURL)).WithHero(siteassets.NewStore(pool), auditLogger).WithPortiko(cfg.PortikoEnabled)
+	homeH := handlers.NewHomeHandler(store).WithActivity(handlers.PublicActivityFunc(pool, cfg.DefaultTimezone, cfg.BaseURL)).WithHero(siteassets.NewStore(pool), auditLogger).WithPortiko(cfg.PortikoActive())
 	idemStore := idempotency.NewStore(pool)
 	go clicks.NewSweeper(pool, slog.Default()).
 		WithPrune("pruned expired idempotency keys", idemStore.Prune).
@@ -277,7 +283,7 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 	// library instead (#0132); only the session half changes, the API-token path
 	// is the same code. With it off, none of this runs.
 	var portal *idp.Portal
-	if cfg.PortikoEnabled {
+	if cfg.PortikoActive() {
 		portal = idp.NewPortal(cfg, pool)
 		requireSession = portal.RequireSession
 		requireAdmin = func(next http.Handler) http.Handler {

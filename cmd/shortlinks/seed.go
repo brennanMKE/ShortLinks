@@ -57,7 +57,11 @@ func seed() error {
 
 	fmt.Printf("Seed admin: %s (id=%d)\n", email, adminID)
 	fmt.Printf("Seed link: %s%s -> %s\n", seedLinkPrefix, key, seedDestination)
-	fmt.Println("Hint: to enroll the admin passkey, use \"Recover account\" on the login page (not Register).")
+	if cfg.PortikoActive() {
+		fmt.Println("Hint: sign in through Portiko with this same verified email; the first sign-in links the account (\"Recover account\" is not available).")
+	} else {
+		fmt.Println("Hint: to enroll the admin passkey, use \"Recover account\" on the login page (not Register).")
+	}
 	return nil
 }
 

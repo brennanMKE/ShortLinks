@@ -28,6 +28,10 @@ func portikoImport(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if cfg.PortikoExternal() {
+		_, _ = fmt.Fprintln(out, "portiko-import: PORTIKO_ISSUER is set, so accounts live in the external provider; nothing to do")
+		return nil
+	}
 	if !cfg.PortikoEnabled {
 		_, _ = fmt.Fprintln(out, "portiko-import: PORTIKO_ENABLED is off; nothing to do")
 		return nil

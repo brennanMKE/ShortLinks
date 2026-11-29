@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -78,6 +80,15 @@ type Config struct {
 	// (PORTIKO_ENABLED unset or "false"), so a binary built with this code
 	// behaves exactly as before on an instance that has not opted in.
 	PortikoEnabled bool
+	// PortikoIssuer (PORTIKO_ISSUER, #0194) turns on external mode: sign in
+	// through a standalone Portiko provider on another host instead of the
+	// embedded one. It is an absolute URL with no trailing slash (https, or
+	// http for localhost). Empty means internal mode. It excludes PortikoEnabled.
+	PortikoIssuer string
+	// PortikoClientID (PORTIKO_CLIENT_ID, #0194) is the OAuth client id this
+	// site signs in with. Required in external mode; in embedded mode it is
+	// always "shortlinks" (idp.ClientID) and PORTIKO_CLIENT_ID is ignored.
+	PortikoClientID string
 	// PortikoCryptoKey (PORTIKO_CRYPTO_KEY) seals the provider's signing keys
 	// and authorization codes: 32 bytes as 64 hex characters or base64.
 	// Required when enabled. It must be stable across restarts.
@@ -104,6 +115,16 @@ type Config struct {
 	// browser visits GET /auth/portiko/login. Only valid with STORAGE=json.
 	DevPortiko bool
 }
+
+// PortikoExternal reports whether sign-in goes through a Portiko provider on
+// another host (PORTIKO_ISSUER set, #0194).
+func (c *Config) PortikoExternal() bool { return c.PortikoIssuer != "" }
+
+// PortikoActive reports whether ShortLinks signs in through Portiko at all,
+// embedded or external. It is the one switch the route table, the guards and
+// the SPA's sign-in mode read; PortikoEnabled alone means "run the embedded
+// provider".
+func (c *Config) PortikoActive() bool { return c.PortikoEnabled || c.PortikoExternal() }
 
 // DevMode reports whether the dev store should be used instead of Postgres.
 // It is true only when STORAGE=json is explicitly set. DATABASE_URL remains
@@ -155,6 +176,7 @@ func loadFromFile(path string) (*Config, error) {
 		CacheTTLSeconds:  getInt("CACHE_TTL_SECONDS", defaultCacheTTLSeconds, &errs),
 		AdminEmail:       os.Getenv("ADMIN_EMAIL"),
 		DefaultTimezone:  defaultTimezone,
+		PortikoIssuer:    strings.TrimSpace(os.Getenv("PORTIKO_ISSUER")),
 
 		RedirectRatePerMin:     getInt("REDIRECT_RATE_PER_MIN", defaultRedirectRate, &errs),
 		RedirectMissRatePerMin: getInt("REDIRECT_MISS_RATE_PER_MIN", defaultRedirectMissRate, &errs),
@@ -209,30 +231,67 @@ func loadFromFile(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// loadPortiko reads the PORTIKO_* settings (#0130). With PORTIKO_ENABLED unset
-// or false it reads nothing else and reports no error, so a stray or malformed
-// PORTIKO_* value cannot stop an instance that has not opted in from booting.
+// loadPortiko reads the PORTIKO_* settings (#0130, #0194). With PORTIKO_ENABLED
+// and PORTIKO_ISSUER both unset it reads nothing else and reports no error, so
+// a stray or malformed PORTIKO_* value cannot stop an instance that has not
+// opted in from booting.
 func loadPortiko(cfg *Config, errs *[]string) {
+	enabled := false
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("PORTIKO_ENABLED"))) {
 	case "", "false", "0":
-		return
 	case "true", "1":
-		cfg.PortikoEnabled = true
+		enabled = true
 	default:
 		*errs = append(*errs, fmt.Sprintf("invalid boolean for PORTIKO_ENABLED: %q (use true or false)", os.Getenv("PORTIKO_ENABLED")))
 		return
 	}
+	external := cfg.PortikoExternal()
+	if external && enabled {
+		*errs = append(*errs, "PORTIKO_ISSUER and PORTIKO_ENABLED=true cannot both be set: an instance signs in through the embedded provider or an external one, not both")
+		return
+	}
+	if !external && !enabled {
+		return
+	}
+	why := "PORTIKO_ENABLED=true"
+	if external {
+		why = "PORTIKO_ISSUER is set"
+		cfg.PortikoClientID = strings.TrimSpace(os.Getenv("PORTIKO_CLIENT_ID"))
+		if err := validateIssuer(cfg.PortikoIssuer); err != nil {
+			*errs = append(*errs, "PORTIKO_ISSUER "+err.Error())
+		}
+		if cfg.PortikoClientID == "" {
+			*errs = append(*errs, "PORTIKO_CLIENT_ID is required when PORTIKO_ISSUER is set")
+		}
+		for _, name := range []string{"PORTIKO_DATABASE_URL", "PORTIKO_TRUSTED_PROXIES"} {
+			if os.Getenv(name) != "" {
+				slog.Warn(name+" is ignored when PORTIKO_ISSUER is set (the provider runs elsewhere)", "variable", name)
+			}
+		}
+	} else {
+		cfg.PortikoEnabled = true
+		// The embedded provider always registers "shortlinks", so production
+		// cannot drift from it; a configured id would only confuse.
+		cfg.PortikoClientID = defaultPortikoClientID
+		if os.Getenv("PORTIKO_CLIENT_ID") != "" {
+			slog.Warn("PORTIKO_CLIENT_ID is ignored with PORTIKO_ENABLED=true: the embedded provider's client id is always " + defaultPortikoClientID)
+		}
+	}
 	if cfg.DevMode() {
-		*errs = append(*errs, "PORTIKO_ENABLED=true needs Postgres; it cannot be combined with STORAGE=json")
+		*errs = append(*errs, why+" needs Postgres; it cannot be combined with STORAGE=json")
 	}
 	key, err := decodePortikoKey(os.Getenv("PORTIKO_CRYPTO_KEY"))
 	if err != nil {
-		*errs = append(*errs, "PORTIKO_CRYPTO_KEY "+err.Error()+" (generate one with: openssl rand -hex 32)")
+		msg := strings.Replace(err.Error(), "PORTIKO_ENABLED=true", why, 1)
+		*errs = append(*errs, "PORTIKO_CRYPTO_KEY "+msg+" (generate one with: openssl rand -hex 32)")
 	}
 	cfg.PortikoCryptoKey = key
 	cfg.PortikoClientSecret = os.Getenv("PORTIKO_CLIENT_SECRET")
 	if len(cfg.PortikoClientSecret) < 16 {
-		*errs = append(*errs, "PORTIKO_CLIENT_SECRET is required when PORTIKO_ENABLED=true and must be at least 16 characters (generate one with: openssl rand -hex 32)")
+		*errs = append(*errs, "PORTIKO_CLIENT_SECRET is required when "+why+" and must be at least 16 characters (generate one with: openssl rand -hex 32)")
+	}
+	if external {
+		return // the provider's database and proxies are the provider operator's
 	}
 	cfg.PortikoDatabaseURL = os.Getenv("PORTIKO_DATABASE_URL")
 	for _, p := range strings.Split(os.Getenv("PORTIKO_TRUSTED_PROXIES"), ",") {
@@ -248,6 +307,41 @@ func loadPortiko(cfg *Config, errs *[]string) {
 			*errs = append(*errs, fmt.Sprintf("PORTIKO_TRUSTED_PROXIES: %q is not an IP address or CIDR", p))
 		}
 	}
+}
+
+// defaultPortikoClientID is the client id the embedded provider registers for
+// ShortLinks; it equals idp.ClientID.
+const defaultPortikoClientID = "shortlinks"
+
+// validateIssuer checks a PORTIKO_ISSUER value: an absolute URL with a host, no
+// query, fragment or trailing slash, and https unless the host is localhost,
+// 127.0.0.1 or [::1] (any port).
+func validateIssuer(v string) error {
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" || u.Opaque != "" {
+		return fmt.Errorf("must be an absolute URL such as https://accounts.example.com (got %q)", v)
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(v, "#") {
+		return fmt.Errorf("must not have a query or fragment (got %q)", v)
+	}
+	if u.User != nil {
+		return fmt.Errorf("must not carry credentials (got %q)", v)
+	}
+	if strings.HasSuffix(v, "/") {
+		return fmt.Errorf("must not end with a slash (got %q)", v)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		switch u.Hostname() {
+		case "localhost", "127.0.0.1", "::1":
+		default:
+			return fmt.Errorf("must use https unless the host is localhost, 127.0.0.1 or [::1] (got %q)", v)
+		}
+	default:
+		return fmt.Errorf("must start with https:// (got %q)", v)
+	}
+	return nil
 }
 
 // decodePortikoKey accepts 32 bytes as 64 hex characters or as base64.
@@ -280,14 +374,20 @@ type requiredField struct {
 // requiredFields is the single source of truth for which variables Load
 // requires. Tests derive their fixtures from it so they cannot drift.
 func requiredFields(cfg *Config) []requiredField {
-	return []requiredField{
+	fields := []requiredField{
 		{"BASE_URL", cfg.BaseURL, false},
 		{"DATABASE_URL", cfg.DatabaseURL, true}, // not required when STORAGE=json
-		{"WEBAUTHN_RP_ID", cfg.WebAuthnRPID, false},
-		{"WEBAUTHN_RP_ORIGIN", cfg.WebAuthnRPOrigin, false},
-		{"SESSION_SECRET", cfg.SessionSecret, false},
-		{"ADMIN_EMAIL", cfg.AdminEmail, false},
 	}
+	// An external Portiko provider (#0194) owns the passkeys, so this instance
+	// has no WebAuthn relying party of its own.
+	if !cfg.PortikoExternal() {
+		fields = append(fields,
+			requiredField{"WEBAUTHN_RP_ID", cfg.WebAuthnRPID, false},
+			requiredField{"WEBAUTHN_RP_ORIGIN", cfg.WebAuthnRPOrigin, false})
+	}
+	return append(fields,
+		requiredField{"SESSION_SECRET", cfg.SessionSecret, false},
+		requiredField{"ADMIN_EMAIL", cfg.AdminEmail, false})
 }
 
 // getInt reads an integer environment variable, returning def when the variable

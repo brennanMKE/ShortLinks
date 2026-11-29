@@ -27,21 +27,26 @@ import (
 	"github.com/brennanMKE/ShortLinks/internal/middleware"
 )
 
-// Portal is ShortLinks as a relying party of its own embedded provider (#0132):
-// the rp client, the Postgres session store, and the routes and guards built on
-// them. It is only used when PORTIKO_ENABLED is true; with the switch off
-// nothing here is constructed, wired or reachable.
+// Portal is ShortLinks as a relying party of a Portiko provider: its own
+// embedded one (#0132, PORTIKO_ENABLED) or a standalone one on another host
+// (#0194, PORTIKO_ISSUER). It holds the rp client, the Postgres session store,
+// and the routes and guards built on them. With neither switch set nothing here
+// is wired or reachable.
 //
 // The guards are needed when the route table is built, before the provider has
-// started, so a Portal is created first and bound to a live rp client later by
-// MountPortal. Until then (or if the provider failed to start) the guards answer
-// 503 rather than letting an unauthenticated request through.
+// started (or been reached), so a Portal is created first and bound to a live rp
+// client later by MountPortal: once the embedded provider is up, or, in external
+// mode, once discovery of the issuer succeeds (retried in the background).
+// Until then (or if the provider failed to start) the guards answer 503 rather than letting an unauthenticated request through.
 type Portal struct {
 	cfg   *config.Config
 	pool  *pgxpool.Pool
 	users *auth.Store
 	audit *audit.Logger
 	state atomic.Pointer[portalState]
+	// backoffStart is the first wait between attempts to reach an external
+	// issuer; zero means bindBackoffStart. Tests shorten it.
+	backoffStart time.Duration
 }
 
 type portalState struct {
@@ -103,9 +108,18 @@ func (t inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// bind builds the rp client over the provider's handler and makes the guards
-// live.
+// bind builds the rp client over the embedded provider's handler and makes the
+// guards live.
 func (p *Portal) bind(ctx context.Context, provider http.Handler) error {
+	base := strings.TrimSuffix(p.cfg.BaseURL, "/")
+	return p.bindTo(ctx, base+Prefix, &http.Client{Transport: inProcess{provider}, Timeout: 15 * time.Second})
+}
+
+// bindTo builds the rp client for the provider at issuer, reached through hc,
+// and makes the guards live. Embedded mode passes the in-process transport;
+// external mode (#0194) a normal client. Discovery happens here, so an
+// unreachable issuer is an error and the Portal stays unbound.
+func (p *Portal) bindTo(ctx context.Context, issuer string, hc *http.Client) error {
 	base := strings.TrimSuffix(p.cfg.BaseURL, "/")
 	store, err := pgstore.New(pgstore.Config{
 		Pool:  p.pool,
@@ -116,13 +130,13 @@ func (p *Portal) bind(ctx context.Context, provider http.Handler) error {
 		return fmt.Errorf("idp: session store: %w", err)
 	}
 	client, err := rp.New(ctx, rp.Config{
-		Issuer:       base + Prefix,
-		ClientID:     ClientID,
+		Issuer:       issuer,
+		ClientID:     clientID(p.cfg),
 		ClientSecret: p.cfg.PortikoClientSecret,
 		RedirectURL:  base + "/auth/portiko/callback",
 		Sessions:     store,
 		Scopes:       []string{"email", "profile"}, // email is what OnSignIn maps users on
-		HTTPClient:   &http.Client{Transport: inProcess{provider}, Timeout: 15 * time.Second},
+		HTTPClient:   hc,
 		Insecure:     strings.HasPrefix(base, "http://"),
 		CookieKey:    deriveKey(p.cfg.PortikoCryptoKey, "rp cookies"),
 		OnSignIn:     p.signIn,

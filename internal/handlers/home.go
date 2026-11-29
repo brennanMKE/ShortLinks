@@ -53,7 +53,7 @@ func NewHomeHandler(store homeSettingsReader) *HomeHandler {
 }
 
 // WithPortiko records whether this instance signs in through Portiko
-// (PORTIKO_ENABLED, #0132) so the SPA can pick the redirect flow or the passkey
+// (PORTIKO_ENABLED or PORTIKO_ISSUER, #0132, #0194) so the SPA can pick the redirect flow or the passkey
 // screens at runtime (#0133). It is a fixed boolean for the life of the process.
 func (h *HomeHandler) WithPortiko(on bool) *HomeHandler {
 	h.portiko = on

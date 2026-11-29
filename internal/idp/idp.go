@@ -5,6 +5,10 @@
 // shortlinks calls Mount once; with the switch off Mount returns the handler it
 // was given untouched, so an instance that has not opted in behaves exactly as
 // before. With it on, ShortLinks signs in through the provider as a relying party (#0132, portal.go).
+//
+// PORTIKO_ISSUER (#0194) is the other mode: no provider runs in this process,
+// /id answers 404, and ShortLinks signs in through a standalone provider on
+// another host (external.go).
 package idp
 
 import (
@@ -29,8 +33,18 @@ import (
 // Prefix is where the provider is mounted, relative to BASE_URL.
 const Prefix = "/id"
 
-// ClientID is the OAuth client_id ShortLinks registers for itself.
+// ClientID is the OAuth client_id ShortLinks registers for itself in embedded
+// mode unless PORTIKO_CLIENT_ID says otherwise.
 const ClientID = "shortlinks"
+
+// clientID is the client id this instance signs in with: PORTIKO_CLIENT_ID, or
+// ClientID when unset (the embedded default).
+func clientID(cfg *config.Config) string {
+	if cfg.PortikoClientID != "" {
+		return cfg.PortikoClientID
+	}
+	return ClientID
+}
 
 // Schema is the Postgres schema the provider's tables live in unless
 // PORTIKO_DATABASE_URL says otherwise. Portiko has its own users and
@@ -42,9 +56,12 @@ const Schema = "portiko"
 // the instance's own startup.
 const StartupTimeout = 30 * time.Second
 
-// Mount starts the provider and returns next with /id and /id/... routed to it.
-// With cfg.PortikoEnabled false it returns next unchanged, a no-op closer and
-// no error, and touches neither the database nor the network.
+// Mount starts the embedded provider and returns next with /id and /id/...
+// routed to it. With neither PORTIKO_ENABLED nor PORTIKO_ISSUER set
+// (cfg.PortikoActive() false) it returns next unchanged, a no-op closer and no
+// error, and touches neither the database nor the network. With PORTIKO_ISSUER
+// set (external mode, #0194) no provider is started: /id answers 404 and the
+// relying party binds to the external issuer in the background (external.go).
 //
 // A provider that fails to start never takes the instance down: the error is
 // logged and /id and /id/... answer 503, while every other route is served by
@@ -53,7 +70,7 @@ const StartupTimeout = 30 * time.Second
 //
 // The returned closer releases the provider's connection pool.
 func Mount(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, next http.Handler) (http.Handler, func(), error) {
-	if !cfg.PortikoEnabled {
+	if !cfg.PortikoActive() {
 		return next, func() {}, nil
 	}
 	return MountPortal(ctx, cfg, pool, next, NewPortal(cfg, pool))
@@ -64,8 +81,11 @@ func Mount(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, next htt
 // it, and serves the Portiko sign-in routes in front of next. With the switch
 // off it returns next untouched.
 func MountPortal(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, next http.Handler, portal *Portal) (http.Handler, func(), error) {
-	if !cfg.PortikoEnabled {
+	if !cfg.PortikoActive() {
 		return next, func() {}, nil
+	}
+	if cfg.PortikoExternal() {
+		return mountExternal(ctx, next, portal), func() {}, nil
 	}
 	next = portal.Wrap(next)
 	startCtx, cancel := context.WithTimeout(ctx, StartupTimeout)
@@ -137,7 +157,7 @@ func start(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (*provid
 		return nil, fmt.Errorf("idp: starting the provider: %w", err)
 	}
 	if err := p.RegisterClient(ctx, provider.Client{
-		ID:                     ClientID,
+		ID:                     clientID(cfg),
 		Secret:                 cfg.PortikoClientSecret,
 		Audience:               base,
 		DisplayName:            "ShortLinks",

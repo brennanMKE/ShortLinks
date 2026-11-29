@@ -215,6 +215,48 @@ the same environment as the service (see
 [docs/configuration.md](docs/configuration.md#importing-existing-accounts-and-passkeys-portiko-import)).
 It is idempotent and a no-op while `PORTIKO_ENABLED` is off.
 
+### External Portiko provider (optional, off by default)
+
+An instance can instead sign in through a standalone Portiko provider on another
+host (#0194), for example `go.beerbeerbeer.me` through
+`https://accounts.beerbeerbeer.me`. Leave `PORTIKO_ISSUER` unset on every other
+instance: unset, nothing changes. Do not combine it with `PORTIKO_ENABLED=true`
+(startup stops). Before starting the instance, the provider's operator registers
+the client (client id, secret, redirect, post-logout, back-channel logout and
+events URIs; the list is in
+[docs/configuration.md](docs/configuration.md#signing-in-through-an-external-portiko-provider)).
+Then `/etc/shortlinks/config.env` needs, besides the usual `BASE_URL`,
+`DATABASE_URL`, `SESSION_SECRET` and `ADMIN_EMAIL`:
+
+```bash
+PORTIKO_ISSUER=https://accounts.beerbeerbeer.me
+PORTIKO_CLIENT_ID=<the registered client id>
+PORTIKO_CLIENT_SECRET=<the registered secret>
+PORTIKO_CRYPTO_KEY=<openssl rand -hex 32>      # this instance's own; keep it, rotating it signs everyone out
+```
+
+Not needed: `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_ORIGIN`, `PORTIKO_DATABASE_URL`,
+`PORTIKO_TRUSTED_PROXIES` (the last two log a warning if set). The instance
+still needs its Postgres database (migration 000028's `rp_sessions` table) and
+needs to reach the issuer over https (and be reachable from it: the provider
+POSTs back-channel logouts and profile events to `BASE_URL/auth/portiko/...`,
+so Apache must pass those through). If the provider is down when the service
+starts, the service starts anyway: sign-in answers 503 and the log says
+`portiko: the external provider is not reachable` until it can bind (retrying up
+to once a minute); check `curl -si https://<host>/auth/portiko/login` (a `302` to
+the issuer means it is bound). `/id` answers 404.
+
+**First admin on a fresh instance.** Run `shortlinks seed` first, with the same
+environment as the service: it creates the `ADMIN_EMAIL` user row as an active
+admin (checked in external mode: it needs no WebAuthn settings and prints a
+Portiko-specific hint). Then sign in at the provider with that same, verified
+email (create the provider account first if it has none). The first sign-in
+links `users.subject` to that row by email match, and skips the
+`registrations_enabled` gate because the row already exists. Section 10's
+**Recover account** flow does not apply in external mode: `/auth/recover` and
+the other passkey routes answer 404, and passkeys live at the provider (lost
+ones are recovered there).
+
 ---
 
 ## 4. Build
@@ -357,6 +399,8 @@ curl -fsS https://go.sstools.co/health
 ---
 
 ## 10. First admin login
+
+> With `PORTIKO_ISSUER` set (external mode) this section does not apply: see "First admin on a fresh instance" under [External Portiko provider](#external-portiko-provider-optional-off-by-default).
 
 The `seed` command (step 6) creates the admin user row (`ADMIN_EMAIL`,
 `is_admin = true`, `active = true`) but does **not** enroll a passkey. To
