@@ -144,7 +144,11 @@
     <span class="caret" aria-hidden="true">▾</span>
   </button>
   {#if open}
-    <div class="panel" id={panelId} role="group" aria-label="{label} values">
+    <!-- tabindex="-1" (#0197): pressing on a value's text, which is not
+         focusable, moves focus to the nearest focusable ancestor. Without this
+         that is AppShell's <main tabindex="-1">, outside the facet, so
+         onFocusOut closed the panel before the click reached the checkbox. -->
+    <div class="panel" id={panelId} role="group" aria-label="{label} values" tabindex="-1">
       {@render values_list()}
       <div class="foot">
         <button type="button" class="btn-link" disabled={selected.length === 0} onclick={() => onchange([])}>Clear</button>
@@ -207,6 +211,10 @@
     border: var(--border-w) solid var(--border-strong);
     border-radius: var(--radius);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  }
+  /* Focused only as the landing spot for a press on non-focusable text (#0197). */
+  .panel:focus {
+    outline: none;
   }
   .q {
     display: block;
