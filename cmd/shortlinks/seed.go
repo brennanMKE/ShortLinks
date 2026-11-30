@@ -12,16 +12,11 @@ import (
 	"github.com/brennanMKE/ShortLinks/internal/config"
 	"github.com/brennanMKE/ShortLinks/internal/db"
 	"github.com/brennanMKE/ShortLinks/internal/links"
+	"github.com/brennanMKE/ShortLinks/internal/qr"
 )
 
 // seedDestination is the destination URL used for the bootstrap test link.
 const seedDestination = "https://www.wikipedia.org"
-
-// seedLinkPrefix is the canonical short-URL prefix printed for the seeded link.
-// It is the production namespace from the PRD (`https://go.sstools.co/u/{key}`)
-// and is intentionally fixed rather than derived from BASE_URL so the seed
-// output is stable regardless of the local development host.
-const seedLinkPrefix = "https://go.sstools.co/u/"
 
 // seed bootstraps a fresh install: it ensures the admin user (from ADMIN_EMAIL)
 // exists and that the admin owns a test link pointing at Wikipedia. Both steps
@@ -56,7 +51,8 @@ func seed() error {
 	}
 
 	fmt.Printf("Seed admin: %s (id=%d)\n", email, adminID)
-	fmt.Printf("Seed link: %s%s -> %s\n", seedLinkPrefix, key, seedDestination)
+	// The link is printed under this instance's own BASE_URL (#0196).
+	fmt.Printf("Seed link: %s -> %s\n", qr.ShortURL(cfg.BaseURL, key), seedDestination)
 	if cfg.PortikoActive() {
 		fmt.Println("Hint: sign in through Portiko with this same verified email; the first sign-in links the account (\"Recover account\" is not available).")
 	} else {

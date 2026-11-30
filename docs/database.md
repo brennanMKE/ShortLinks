@@ -486,8 +486,7 @@ operations:
    `https://www.wikipedia.org` (matching the `idx_links_user_destination` partial
    index predicate `denied_reason = 0`). If one exists it is reused; otherwise a
    unique key is generated (with a DB existence check) and a new `links` row is
-   inserted. The printed short URL uses the canonical prefix
-   `https://go.sstools.co/u/` regardless of `BASE_URL`.
+   inserted. The printed short URL is `BASE_URL/u/{key}` (#0196).
 
 Both steps are safe to re-run at any time; running `seed` against an already-seeded
 database produces no duplicate rows and does not overwrite admin state.
