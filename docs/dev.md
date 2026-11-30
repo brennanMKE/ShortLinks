@@ -71,7 +71,7 @@ export DEV_INSECURE=true REGISTRATION=open PORT=8200 CRYPTO_KEY=$(openssl rand -
   go-dev http://127.0.0.1:8080 http://127.0.0.1:8080/auth/portiko/callback dev-secret-0123456789abcdef
 /tmp/portiko set-logout-uri go-dev http://127.0.0.1:8080/auth/portiko/backchannel
 /tmp/portiko set-events-uri go-dev http://127.0.0.1:8080/auth/portiko/events
-# `portiko register-client` can't set post-logout redirect URIs yet <!-- TODO(#0194): link Portiko issue -->,
+# `portiko register-client` can't set post-logout redirect URIs yet (Kolonnade/Portiko#2: https://github.com/Kolonnade/Portiko/issues/2),
 # so set it directly.
 psql "$DATABASE_URL" -c "UPDATE oauth_clients SET post_logout_redirect_uris = ARRAY['http://127.0.0.1:8080/'] WHERE client_id = 'go-dev'"
 

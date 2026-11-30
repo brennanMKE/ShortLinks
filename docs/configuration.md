@@ -159,7 +159,7 @@ sign-in.
 With the `portiko` command, `register-client` sets the client id, secret,
 audience and redirect URI; `set-logout-uri` sets the back-channel logout URI and
 `set-events-uri` the events URI; `set-scopes` the scopes. `portiko
-register-client` can't set post-logout redirect URIs yet <!-- TODO(#0194): link Portiko issue -->,
+register-client` can't set post-logout redirect URIs yet ([Kolonnade/Portiko#2](https://github.com/Kolonnade/Portiko/issues/2)),
 so that URI is set by the provider's own `RegisterClient` call or by updating the
 `post_logout_redirect_uris` column of its `oauth_clients` table (see
 [dev.md](dev.md#trying-external-mode-locally)).
