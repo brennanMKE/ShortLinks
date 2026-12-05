@@ -274,6 +274,56 @@ func TestPortikoSignInRoundTrip(t *testing.T) {
 		t.Error("rp_sessions holds the session id or a token in the clear")
 	}
 
+	// --- an active user's session slides: a visit near the end of the 30 days
+	// that renews the access token moves the expiry to 30 days from now, in
+	// rp_sessions and on the cookie, so a regular visitor is never signed out ---
+	sess.ExpiresAt = time.Now().Add(time.Hour)
+	sess.AccessExpiry = time.Now().Add(-time.Minute)
+	if err := portal.state.Load().sessions.Put(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := ca.Get(origin + "/api/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/me on the renewing visit = %d, want 200", resp.StatusCode)
+	}
+	slid := time.Now().Add(30 * 24 * time.Hour)
+	near := func(got time.Time) bool {
+		return got.After(slid.Add(-time.Minute)) && got.Before(slid.Add(time.Minute))
+	}
+	var reissued *http.Cookie
+	for _, ck := range resp.Cookies() {
+		if ck.Name == session.CookieName {
+			reissued = ck
+		}
+	}
+	if reissued == nil || reissued.Value != sid || !near(reissued.Expires) {
+		t.Errorf("renewing visit re-issued cookie = %+v, want the same session expiring ~%s", reissued, slid.Format(time.RFC3339))
+	}
+	var storedExpiry time.Time
+	if err := pool.QueryRow(ctx, `SELECT expires_at FROM rp_sessions WHERE subject = $1`, want).Scan(&storedExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if !near(storedExpiry) {
+		t.Errorf("rp_sessions.expires_at after the renewing visit = %s, want ~%s", storedExpiry, slid)
+	}
+	// A visit that renews nothing writes no cookie.
+	resp, err = ca.Get(origin + "/api/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	for _, ck := range resp.Cookies() {
+		if ck.Name == session.CookieName {
+			t.Errorf("a visit with a fresh access token re-issued the cookie: %+v", ck)
+		}
+	}
+
 	// --- bob: not admin; deactivating him ends access on the next request ---
 	cb := newClient()
 	if code, body := signIn(cb, bob, "/api/me"); code != 200 || !strings.Contains(body, `"email":"bob@example.com"`) {

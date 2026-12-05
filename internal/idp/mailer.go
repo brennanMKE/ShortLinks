@@ -14,7 +14,8 @@ type TextSender interface {
 }
 
 // Mailer adapts a TextSender (auth.SESMailer) to Portiko's provider.Mailer: the
-// one-time code, the new-passkey notice and the address-change notice.
+// one-time code, the new-passkey notice, the address-change notice and the
+// password-change notice.
 type Mailer struct {
 	send        TextSender
 	serviceName string
@@ -76,4 +77,29 @@ func (m *Mailer) SendEmailChanged(to string, n provider.EmailNotice) error {
 		"If it was not, review your account's addresses and passkeys:\r\n\r\n%s\r\n",
 		what, n.When.UTC().Format(time.RFC1123Z), n.ReviewURL)
 	return m.sendText(to, fmt.Sprintf("Your %s account's addresses changed", m.serviceName), body)
+}
+
+// SendPasswordChanged tells the holder the account's password was added,
+// replaced or removed. Portiko sends it only with PASSWORDS=allow, which
+// ShortLinks does not set; it is here because provider.Mailer requires it.
+func (m *Mailer) SendPasswordChanged(to string, n provider.PasswordNotice) error {
+	var what, subject string
+	switch n.Change {
+	case provider.PasswordRemoved:
+		what = fmt.Sprintf("The password was removed from your %s account. It can no longer sign in; your passkeys still can.", m.serviceName)
+		subject = fmt.Sprintf("The password on your %s account was removed", m.serviceName)
+	case provider.PasswordReplaced:
+		what = fmt.Sprintf("The password of your %s account was changed. The old one no longer signs in.", m.serviceName)
+		subject = fmt.Sprintf("The password of your %s account was changed", m.serviceName)
+	default:
+		what = fmt.Sprintf("A password was added to your %s account. It can sign in to your account from now on.", m.serviceName)
+		subject = fmt.Sprintf("A password was added to your %s account", m.serviceName)
+	}
+	if n.Recovery {
+		what += "\r\nIt was done with a sign-in code sent to an address on the account."
+	}
+	body := fmt.Sprintf("%s\r\n\r\nThis happened on %s. If you made this change, there is nothing to do.\r\n\r\n"+
+		"If you did not, review your account's passkeys and password:\r\n\r\n%s\r\n",
+		what, n.When.UTC().Format(time.RFC1123Z), n.ReviewURL)
+	return m.sendText(to, subject, body)
 }

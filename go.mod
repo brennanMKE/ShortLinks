@@ -3,7 +3,7 @@ module github.com/brennanMKE/ShortLinks
 go 1.26.3
 
 require (
-	github.com/Kolonnade/Portiko v0.0.0-20261119231241-effd219d2fda
+	github.com/Kolonnade/Portiko v0.0.0-20261205184225-317c9aa71bb2
 	github.com/descope/virtualwebauthn v1.0.5
 	github.com/dgraph-io/ristretto/v2 v2.4.0
 	github.com/go-jose/go-jose/v4 v4.1.5
