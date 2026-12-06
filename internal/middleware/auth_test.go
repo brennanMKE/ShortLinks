@@ -245,6 +245,49 @@ func TestRequireSession_ValidSessionAttachesUserAndSlides(t *testing.T) {
 	if afterExp.Before(time.Now().Add(29 * 24 * time.Hour)) {
 		t.Errorf("expires_at = %v, want ~30 days from now (sliding window)", afterExp)
 	}
+
+	// The cookie slides with the row (#0199): the same token is re-issued with
+	// the row's new expiry, keeping the attributes every sign-in sets.
+	var ck *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			ck = c
+		}
+	}
+	if ck == nil {
+		t.Fatal("no session cookie re-issued on a valid cookie session")
+	}
+	if ck.Value != token || !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" {
+		t.Errorf("re-issued cookie = %+v, want the same token with the sign-in attributes", ck)
+	}
+	if d := ck.Expires.Sub(afterExp); d < -time.Second || d > time.Second {
+		t.Errorf("re-issued cookie expires %v, want the row's new expiry %v", ck.Expires, afterExp)
+	}
+}
+
+// TestRequireSession_BearerSessionGetsNoCookie: a native client presenting its
+// session token as a Bearer header keeps the token itself, so the guard sets
+// no cookie for it (#0199).
+func TestRequireSession_BearerSessionGetsNoCookie(t *testing.T) {
+	pool := testPool(t)
+	store := auth.NewStore(pool)
+
+	uid := insertUser(t, pool, "bearer-slide@example.com", false, true)
+	const token = "bearer-slide-session-token"
+	insertSession(t, pool, uid, token, time.Now().Add(24*time.Hour))
+
+	next := &captureHandler{}
+	r := httptest.NewRequest(http.MethodGet, "/api/links", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	RequireSession(store)(next).ServeHTTP(rec, r)
+
+	if rec.Code != http.StatusOK || !next.ran {
+		t.Fatalf("status = %d ran = %v, want 200 and the handler run", rec.Code, next.ran)
+	}
+	if got := rec.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("Bearer session response set cookies %v, want none", got)
+	}
 }
 
 func TestRequireSession_DeactivatedUser401(t *testing.T) {

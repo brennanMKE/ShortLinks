@@ -110,7 +110,8 @@ func withUser(ctx context.Context, u *AuthUser) context.Context {
 // browser SPA), see sessionToken — validates it against the database, and—on
 // success—attaches the authenticated AuthUser to the request context before
 // calling next. The validation also applies the 30-day sliding window (bumps
-// last_seen_at and extends expires_at) per the PRD's Session Security rules.
+// last_seen_at and extends expires_at) per the PRD's Session Security rules,
+// and a cookie-borne session gets its cookie re-issued with the new expiry.
 //
 // RequireSession never accepts an API token ("slk_…" bearer): those answer 403
 // api_token_not_permitted. Routes that scripts may use are mounted behind
@@ -153,6 +154,16 @@ func RequireSession(resolver SessionResolver) func(http.Handler) http.Handler {
 				// Anything else is an unexpected backend failure.
 				writeJSONError(w, http.StatusInternalServerError, "internal_error")
 				return
+			}
+
+			// The resolver slid the row's expiry; slide the browser's cookie with
+			// it (#0199), or the cookie would still lapse 30 days after sign-in
+			// and sign out a user who visits every day. Only a cookie-borne
+			// session gets one: a Bearer client keeps its token itself. This
+			// runs on every request because the browser never sends the cookie's
+			// expiry back, so there is nothing to compare against.
+			if !u.ExpiresAt.IsZero() && bearerToken(r) == "" {
+				auth.SetSessionCookie(w, token, u.ExpiresAt)
 			}
 
 			authUser := &AuthUser{ID: u.ID, Email: u.Email, IsAdmin: u.IsAdmin, CredentialID: u.CredentialID}

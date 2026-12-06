@@ -373,19 +373,8 @@ func (h *AuthHandler) RecoverFinish(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// clearSessionCookie expires the session cookie in the browser, mirroring the
-// attributes set by auth.SetSessionCookie so the deletion is accepted.
-func clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     auth.SessionCookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
-}
+// clearSessionCookie expires the session cookie; see auth.ClearSessionCookie.
+func clearSessionCookie(w http.ResponseWriter) { auth.ClearSessionCookie(w) }
 
 // decodeJSON reads a JSON body into v with a size cap, rejecting unknown fields
 // and trailing data so malformed requests fail cleanly.

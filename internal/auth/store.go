@@ -732,6 +732,11 @@ type SessionUser struct {
 	// (#0188); nil for sessions that predate the column or whose passkey has
 	// since been revoked.
 	CredentialID *int64
+	// ExpiresAt is the session's expiry after this request's sliding-window
+	// bump. The guard re-issues the cookie with it (#0199), so the browser's
+	// copy slides with the row instead of ending 30 days after sign-in. Zero
+	// when the resolver does not slide (dev mode).
+	ExpiresAt time.Time
 }
 
 // ResolveSession validates a raw session cookie value and, on success, applies
@@ -774,6 +779,7 @@ func (s *Store) ResolveSession(ctx context.Context, token string, now time.Time)
 		token, now, newExpiry,
 	).Scan(&u.ID, &u.Email, &u.IsAdmin, &u.CredentialID)
 	if err == nil {
+		u.ExpiresAt = newExpiry
 		return u, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
