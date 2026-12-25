@@ -3,10 +3,10 @@ module github.com/brennanMKE/ShortLinks
 go 1.26.3
 
 require (
-	github.com/Kolonnade/Portiko v0.0.0-20261205184225-317c9aa71bb2
+	github.com/Kolonnade/Portiko v0.0.0-20261224002317-762f64bf70eb
 	github.com/descope/virtualwebauthn v1.0.5
 	github.com/dgraph-io/ristretto/v2 v2.4.0
-	github.com/go-jose/go-jose/v4 v4.1.5
+	github.com/go-jose/go-jose/v4 v4.1.6
 	github.com/go-webauthn/webauthn v0.18.1
 	github.com/google/jsonschema-go v0.4.3
 	github.com/jackc/pgx/v5 v5.11.0
