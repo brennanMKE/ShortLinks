@@ -37,7 +37,7 @@ import (
 	"github.com/brennanMKE/ShortLinks/web"
 )
 
-const version = "0.6.0"
+const version = "0.7.0"
 
 // buildID identifies this build to open browser tabs (#0185). Set at build time
 // with -ldflags "-X main.buildID=$(git rev-parse --short HEAD)"; when empty,

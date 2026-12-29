@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ShortLinks API
-  version: 0.6.0
+  version: 0.7.0
   summary: REST API for short links, campaigns and click reports.
   description: |
     The ShortLinks REST API manages short links and campaigns and reads click
