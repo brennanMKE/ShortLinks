@@ -33,6 +33,7 @@
   import AccountRowMenu from '../lib/AccountRowMenu.svelte';
   import RelativeDate from '../lib/RelativeDate.svelte';
   import ApiTokens from '../lib/ApiTokens.svelte';
+  import { workspacesOn } from '../lib/workspace';
   import Preferences from '../lib/Preferences.svelte';
 
   let loading = $state(true);
@@ -325,7 +326,8 @@
     {/if}
   </Panel>
 
-  <ApiTokens />
+  <!-- A workspace's API key is made outside the site (#0201). -->
+  {#if !workspacesOn($currentUser)}<ApiTokens />{/if}
 
   <Preferences />
 </div>

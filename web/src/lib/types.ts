@@ -15,6 +15,18 @@ export interface User {
    * under any host.
    */
   base_url: string;
+  /** The open workspace (#0201). Absent when workspaces are off, or none is open. */
+  workspace?: Workspace;
+  /** Every workspace this person is in. Absent when workspaces are off. */
+  workspaces?: Workspace[];
+}
+
+/** A workspace as GET /api/me names it (#0201). */
+export interface Workspace {
+  id: string;
+  name: string;
+  /** Suspended: its members can look and export, and change nothing. */
+  suspended: boolean;
 }
 
 /**

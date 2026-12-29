@@ -1305,6 +1305,20 @@ components:
             id: { type: integer, format: int64 }
             name: { type: string }
             read_only: { type: boolean }
+        workspace:
+          allOf: [{ $ref: "#/components/schemas/Workspace" }]
+          description: The workspace the request works on. Absent when workspaces are off or none is open.
+        workspaces:
+          type: array
+          description: Every workspace a signed-in person is in. Absent when workspaces are off, and for a token.
+          items: { $ref: "#/components/schemas/Workspace" }
+    Workspace:
+      type: object
+      required: [id, name, suspended]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        suspended: { type: boolean, description: "Suspended workspaces can be read by their members and not changed." }
     PublicHome:
       type: object
       required: [redirect_url, registrations_enabled, mode, title, about, hero, portiko]

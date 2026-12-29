@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -24,6 +25,16 @@ type eventSubscriber interface {
 // user's events.
 type EventsHandler struct {
 	broker eventSubscriber
+	gate   *events.Gate
+	allow  func(ctx context.Context, u *middleware.AuthUser) bool
+}
+
+// WithGate makes streams check their access again whenever gate is notified for
+// their owner, and end when allow says no (#0201). Without it streams run until
+// the client leaves.
+func (h *EventsHandler) WithGate(gate *events.Gate, allow func(ctx context.Context, u *middleware.AuthUser) bool) *EventsHandler {
+	h.gate, h.allow = gate, allow
+	return h
 }
 
 // NewEventsHandler constructs an EventsHandler over the shared events broker
@@ -67,8 +78,24 @@ func (h *EventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
 
-	ch := h.broker.Subscribe(u.ID)
-	defer h.broker.Unsubscribe(u.ID, ch)
+	ch := h.broker.Subscribe(u.OwnerID())
+	defer h.broker.Unsubscribe(u.OwnerID(), ch)
+
+	// The watch starts before the check, so a change in between is not missed.
+	var changed <-chan struct{}
+	if h.gate != nil {
+		var stop func()
+		changed, stop = h.gate.Watch(u.OwnerID())
+		defer stop()
+		if !h.allow(r.Context(), u) {
+			// A suspended workspace has no new events, but members may look: the
+			// stream stays open for the browser and delivers nothing.
+			if u.Workspace == nil || !u.Workspace.Suspended() {
+				return
+			}
+			ch = nil
+		}
+	}
 
 	ctx := r.Context()
 	for {
@@ -77,10 +104,23 @@ func (h *EventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
 			// Client disconnected: deferred Unsubscribe removes + closes ch and the
 			// goroutine exits.
 			return
+		case <-changed:
+			// A silent stream (ch is nil) ends too: the browser opens a new one.
+			if ch == nil || !h.allow(ctx, u) {
+				return
+			}
 		case event, open := <-ch:
 			if !open {
 				// Channel closed out from under us (defensive): stop the stream.
 				return
+			}
+			// Both can be ready at once: a change always wins over an event.
+			select {
+			case <-changed:
+				if !h.allow(ctx, u) {
+					return
+				}
+			default:
 			}
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Name, event.Payload)
 			flusher.Flush()

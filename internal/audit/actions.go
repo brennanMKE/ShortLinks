@@ -38,6 +38,17 @@ const (
 	ActionAPITokenCreated = "api_token.created"
 	ActionAPITokenRevoked = "api_token.revoked"
 
+	// Workspace lifecycle (#0201), written by the provisioning API: the actor is
+	// NULL and user_id is the workspace.
+	ActionWorkspaceCreated        = "workspace.created"
+	ActionWorkspaceRenamed        = "workspace.renamed"
+	ActionWorkspaceMembersChanged = "workspace.members_changed"
+	ActionWorkspaceKeySet         = "workspace.key_set"
+	ActionWorkspaceKeyEnded       = "workspace.key_ended"
+	ActionWorkspaceSuspended      = "workspace.suspended"
+	ActionWorkspaceResumed        = "workspace.resumed"
+	ActionWorkspaceRemoved        = "workspace.removed"
+
 	// Link lifecycle.
 	ActionLinkCreated     = "link.created"
 	ActionLinkDeactivated = "link.deactivated"
@@ -85,4 +96,5 @@ const (
 	TargetCampaign   = "campaign"
 	TargetAPIToken   = "api_token"
 	TargetSiteAsset  = "site_asset"
+	TargetWorkspace  = "workspace"
 )

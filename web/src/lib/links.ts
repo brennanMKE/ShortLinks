@@ -3,6 +3,7 @@
 // create-response → notice mapping here (rather than inline in the .svelte file)
 // makes them unit-testable without a DOM — see links.test.ts.
 
+import { withWorkspace } from './workspace';
 import { get } from 'svelte/store';
 
 import type { Link } from './types';
@@ -59,12 +60,12 @@ export function shortUrl(key: string): string {
  * internal/qr's Filename doc comment for the naming scheme).
  */
 export function qrSvgUrl(key: string): string {
-  return `/api/links/${encodeURIComponent(key)}/qr.svg`;
+  return withWorkspace(`/api/links/${encodeURIComponent(key)}/qr.svg`);
 }
 
 /** PNG counterpart of {@link qrSvgUrl}, at print resolution (see docs/campaigns.md). */
 export function qrPngUrl(key: string): string {
-  return `/api/links/${encodeURIComponent(key)}/qr.png`;
+  return withWorkspace(`/api/links/${encodeURIComponent(key)}/qr.png`);
 }
 
 /**

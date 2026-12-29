@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -114,6 +115,14 @@ type Config struct {
 	// stand-in of Portiko's sign-in: requests stay signed out until the
 	// browser visits GET /auth/portiko/login. Only valid with STORAGE=json.
 	DevPortiko bool
+
+	// WorkspacesEnabled makes links belong to workspaces instead of people
+	// (WORKSPACES_ENABLED, #0201, default off). It needs sign-in through Portiko,
+	// embedded or external: members are named by their id there.
+	WorkspacesEnabled bool
+	// WorkspacesProvisioningHashes are the SHA-256 digests of the one or two
+	// tokens the provisioning API accepts (WORKSPACES_PROVISIONING_TOKEN_SHA256).
+	WorkspacesProvisioningHashes [][32]byte
 }
 
 // PortikoExternal reports whether sign-in goes through a Portiko provider on
@@ -211,6 +220,7 @@ func loadFromFile(path string) (*Config, error) {
 	}
 
 	loadPortiko(cfg, &errs)
+	loadWorkspaces(cfg, &errs)
 
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("DEV_PORTIKO"))) {
 	case "", "false", "0":
@@ -362,6 +372,42 @@ func decodePortikoKey(v string) ([32]byte, error) {
 		}
 	}
 	return key, fmt.Errorf("must be 32 bytes as 64 hex characters or base64")
+}
+
+// loadWorkspaces reads WORKSPACES_* (#0201). It runs after loadPortiko. With the
+// setting off nothing else is read.
+func loadWorkspaces(cfg *Config, errs *[]string) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("WORKSPACES_ENABLED"))) {
+	case "", "false", "0":
+		return
+	case "true", "1":
+	default:
+		*errs = append(*errs, fmt.Sprintf("invalid boolean for WORKSPACES_ENABLED: %q (use true or false)", os.Getenv("WORKSPACES_ENABLED")))
+		return
+	}
+	cfg.WorkspacesEnabled = true
+	if cfg.DevMode() {
+		return // the dev store has two sample workspaces and no provisioning API
+	}
+	if !cfg.PortikoActive() {
+		*errs = append(*errs, "WORKSPACES_ENABLED=true needs sign-in through Portiko: set PORTIKO_ISSUER or PORTIKO_ENABLED=true")
+	}
+	const name = "WORKSPACES_PROVISIONING_TOKEN_SHA256"
+	for _, v := range strings.Split(os.Getenv(name), ",") {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		b, err := hex.DecodeString(v)
+		// The digest of an empty token would let a request without one in.
+		if err != nil || len(b) != sha256.Size || [32]byte(b) == sha256.Sum256(nil) {
+			*errs = append(*errs, name+" must be one or two SHA-256 digests of a token, 64 hex characters each, separated by a comma")
+			return
+		}
+		cfg.WorkspacesProvisioningHashes = append(cfg.WorkspacesProvisioningHashes, [32]byte(b))
+	}
+	if n := len(cfg.WorkspacesProvisioningHashes); n < 1 || n > 2 {
+		*errs = append(*errs, name+" must hold one digest, or two while replacing a token, when WORKSPACES_ENABLED=true")
+	}
 }
 
 // requiredField describes one environment variable Load insists on.

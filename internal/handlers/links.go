@@ -440,9 +440,9 @@ func (h *LinksHandler) Create(w http.ResponseWriter, r *http.Request) {
 			err error
 		)
 		if req.CampaignID != nil {
-			c, err = h.campaigns.GetCampaignByID(r.Context(), u.ID, *req.CampaignID)
+			c, err = h.campaigns.GetCampaignByID(r.Context(), u.OwnerID(), *req.CampaignID)
 		} else {
-			c, err = h.campaigns.GetCampaignBySlug(r.Context(), u.ID, slug)
+			c, err = h.campaigns.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 		}
 		switch {
 		case err == nil:
@@ -458,7 +458,7 @@ func (h *LinksHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := links.NewLink{
-		UserID:               u.ID,
+		UserID:               u.OwnerID(),
 		DestinationURL:       dest,
 		Title:                strings.TrimSpace(req.Title),
 		ExpiresAt:            req.ExpiresAt,
@@ -505,10 +505,11 @@ func (h *LinksHandler) Create(w http.ResponseWriter, r *http.Request) {
 			// broadcast (see below).
 			if h.auditor != nil {
 				actor := u.ID
+				owner := u.OwnerID()
 				lid := denied.ID
 				h.auditor.Record(r.Context(), audit.Entry{
 					ActorID:    &actor,
-					UserID:     &actor,
+					UserID:     &owner,
 					Action:     audit.ActionLinkDenied,
 					TargetType: audit.TargetLink,
 					TargetID:   &lid,
@@ -604,11 +605,12 @@ func (h *LinksHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// ───────────────────────────────────────────────────────────────────────
 	if h.auditor != nil {
 		actor := u.ID
+		owner := u.OwnerID()
 		lid := created.ID
 		if reactivated {
 			h.auditor.Record(r.Context(), audit.Entry{
 				ActorID:    &actor,
-				UserID:     &actor,
+				UserID:     &owner,
 				Action:     audit.ActionLinkReactivated,
 				TargetType: audit.TargetLink,
 				TargetID:   &lid,
@@ -621,7 +623,7 @@ func (h *LinksHandler) Create(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.auditor.Record(r.Context(), audit.Entry{
 				ActorID:    &actor,
-				UserID:     &actor,
+				UserID:     &owner,
 				Action:     audit.ActionLinkCreated,
 				TargetType: audit.TargetLink,
 				TargetID:   &lid,
@@ -648,7 +650,7 @@ func (h *LinksHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// the broadcast.
 	if h.broker != nil && broadcast {
 		if payload, err := json.Marshal(view); err == nil {
-			h.broker.Publish(u.ID, events.Event{Name: "link.created", Payload: payload})
+			h.broker.Publish(u.OwnerID(), events.Event{Name: "link.created", Payload: payload})
 		}
 	}
 
@@ -787,16 +789,16 @@ func (h *LinksHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if enriched {
-		h.listEnriched(w, r, u.ID, page, perPage, offset)
+		h.listEnriched(w, r, u.OwnerID(), page, perPage, offset)
 		return
 	}
 
-	rows, err := h.store.ListLinks(r.Context(), u.ID, perPage, offset)
+	rows, err := h.store.ListLinks(r.Context(), u.OwnerID(), perPage, offset)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
-	total, err := h.store.CountLinks(r.Context(), u.ID)
+	total, err := h.store.CountLinks(r.Context(), u.OwnerID())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
@@ -991,7 +993,7 @@ func (h *LinksHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link, err := h.store.GetLink(r.Context(), u.ID, key)
+	link, err := h.store.GetLink(r.Context(), u.OwnerID(), key)
 	switch {
 	case err == nil:
 		// fall through to build the detail view.
@@ -1020,7 +1022,7 @@ func (h *LinksHandler) GetByExternalID(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "external id is required")
 		return
 	}
-	link, err := h.store.GetLinkByExternalID(r.Context(), u.ID, id)
+	link, err := h.store.GetLinkByExternalID(r.Context(), u.OwnerID(), id)
 	switch {
 	case err == nil:
 	case errors.Is(err, links.ErrLinkNotFound):
@@ -1132,7 +1134,7 @@ func (h *LinksHandler) QRSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link, err := h.store.GetLink(r.Context(), u.ID, key)
+	link, err := h.store.GetLink(r.Context(), u.OwnerID(), key)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1175,7 +1177,7 @@ func (h *LinksHandler) QRPNG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	link, err := h.store.GetLink(r.Context(), u.ID, key)
+	link, err := h.store.GetLink(r.Context(), u.OwnerID(), key)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1347,7 +1349,7 @@ func (h *LinksHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			// The effective expiry is the one sent, else the stored one.
 			hasExpiry := req.expiresAtPresent && req.ExpiresAt != nil
 			if !req.expiresAtPresent {
-				cur, gerr := h.store.GetLink(r.Context(), u.ID, key)
+				cur, gerr := h.store.GetLink(r.Context(), u.OwnerID(), key)
 				if gerr != nil {
 					if errors.Is(gerr, links.ErrLinkNotFound) {
 						writeError(w, http.StatusNotFound, "link not found")
@@ -1380,7 +1382,7 @@ func (h *LinksHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	// otherwise the current one) BEFORE writing anything.
 	var filteredDest string
 	if req.Active != nil && *req.Active {
-		cur, gerr := h.store.GetLink(r.Context(), u.ID, key)
+		cur, gerr := h.store.GetLink(r.Context(), u.OwnerID(), key)
 		switch {
 		case gerr == nil:
 		case errors.Is(gerr, links.ErrLinkNotFound):
@@ -1401,7 +1403,7 @@ func (h *LinksHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	link, err := h.store.UpdateLink(r.Context(), u.ID, key, upd)
+	link, err := h.store.UpdateLink(r.Context(), u.OwnerID(), key, upd)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1429,11 +1431,11 @@ func (h *LinksHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	if req.Active != nil {
 		if *req.Active {
 			if !link.Active && filteredDest != "" {
-				if !h.reactivate(w, r, u.ID, link, filteredDest) {
+				if !h.reactivate(w, r, u.OwnerID(), link, filteredDest) {
 					return
 				}
 			}
-		} else if err := h.deactivate(r, u.ID, key); err != nil {
+		} else if err := h.deactivate(r, u.OwnerID(), key); err != nil {
 			if errors.Is(err, links.ErrLinkNotFound) {
 				writeError(w, http.StatusNotFound, "link not found")
 			} else {
@@ -1441,7 +1443,7 @@ func (h *LinksHandler) Patch(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		if link, err = h.store.GetLink(r.Context(), u.ID, key); err != nil {
+		if link, err = h.store.GetLink(r.Context(), u.OwnerID(), key); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
@@ -1504,11 +1506,12 @@ func (h *LinksHandler) reactivate(w http.ResponseWriter, r *http.Request, userID
 	}
 	h.evict(link.Key)
 	if h.auditor != nil {
-		actor := userID
+		actor := actingUser(r, userID)
+		owner := userID
 		lid := link.ID
 		h.auditor.Record(r.Context(), audit.Entry{
 			ActorID:    &actor,
-			UserID:     &actor,
+			UserID:     &owner,
 			Action:     audit.ActionLinkReactivated,
 			TargetType: audit.TargetLink,
 			TargetID:   &lid,
@@ -1520,6 +1523,15 @@ func (h *LinksHandler) reactivate(w http.ResponseWriter, r *http.Request, userID
 		})
 	}
 	return true
+}
+
+// actingUser is who a change is attributed to: the signed-in user, who inside a
+// workspace (#0201) is not the owner.
+func actingUser(r *http.Request, owner int64) int64 {
+	if u, ok := middleware.UserFromContext(r.Context()); ok {
+		return u.ID
+	}
+	return owner
 }
 
 // deactivate is the shared DELETE / PATCH {"active":false} path: it deactivates
@@ -1541,11 +1553,12 @@ func (h *LinksHandler) deactivate(r *http.Request, userID int64, key string) err
 	// #0025 audit: link.deactivated for the user with {key, destination_url}. The
 	// row is already deactivated, so this is fire-and-forget.
 	if h.auditor != nil && existingErr == nil {
-		actor := userID
+		actor := actingUser(r, userID)
+		owner := userID
 		lid := existing.ID
 		h.auditor.Record(r.Context(), audit.Entry{
 			ActorID:    &actor,
-			UserID:     &actor,
+			UserID:     &owner,
 			Action:     audit.ActionLinkDeactivated,
 			TargetType: audit.TargetLink,
 			TargetID:   &lid,
@@ -1579,11 +1592,11 @@ func (h *LinksHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Get("purge") == "true" {
-		h.purge(w, r, u.ID, key)
+		h.purge(w, r, u.OwnerID(), key)
 		return
 	}
 
-	err := h.deactivate(r, u.ID, key)
+	err := h.deactivate(r, u.OwnerID(), key)
 	switch {
 	case err == nil:
 		// fall through.

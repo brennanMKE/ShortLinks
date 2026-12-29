@@ -51,6 +51,8 @@ type querier interface {
 // a transaction; the rest use the pool directly.
 type Store struct {
 	pool *pgxpool.Pool
+	// workspaces is set by EnableWorkspaces (#0201).
+	workspaces bool
 }
 
 // NewStore constructs a Store over the shared connection pool.
@@ -196,7 +198,7 @@ func (s *Store) UpdateSetting(ctx context.Context, key, value string, now time.T
 func (s *Store) EmailRegistered(ctx context.Context, email string) (bool, error) {
 	var exists bool
 	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)`,
+		`SELECT EXISTS(SELECT 1 FROM users WHERE email = $1 AND kind = 'person')`,
 		email,
 	).Scan(&exists); err != nil {
 		return false, fmt.Errorf("auth: checking email registered: %w", err)
@@ -338,7 +340,7 @@ func (s *Store) CreateUser(ctx context.Context, q querier, email string, promote
 // which case the first registrant is promoted to admin.
 func (s *Store) UserCount(ctx context.Context, q querier) (int64, error) {
 	var count int64
-	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE kind = 'person'`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("auth: counting users: %w", err)
 	}
 	return count, nil
@@ -485,7 +487,7 @@ type AccountByEmail struct {
 func (s *Store) LookupUserByEmail(ctx context.Context, email string) (AccountByEmail, error) {
 	var a AccountByEmail
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, active FROM users WHERE email = $1`, email,
+		`SELECT id, active FROM users WHERE email = $1 AND kind = 'person'`, email,
 	).Scan(&a.ID, &a.Active)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

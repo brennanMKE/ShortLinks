@@ -6,6 +6,7 @@
 // dedupe by key) is kept as a pure function so it is unit-testable without a
 // DOM or a live EventSource — see events.test.ts.
 
+import { withWorkspace } from './workspace';
 import type { Link } from './types';
 
 /** The SSE event name the server uses for a created/reactivated link (#0026). */
@@ -62,7 +63,7 @@ export function subscribeLinks(
   onCreated: (link: Link) => void,
   factory: EventSourceFactory = defaultFactory,
 ): () => void {
-  const es = factory(EVENTS_URL);
+  const es = factory(withWorkspace(EVENTS_URL));
 
   es.addEventListener(LINK_CREATED_EVENT, (event) => {
     let link: Link;

@@ -19,6 +19,7 @@ with the architecture overview, then dive into the subsystem you need.
 - [UTM / marketing parameters](utm.md) — the UTM builder, redirect passthrough, and analytics
 - [Campaigns](campaigns.md) — campaign data model, membership, batch create, QR codes, CSV export, and what the data can and cannot honestly compare
 - [URL filtering & safety](url-filters.md) — destination screening, rules, and denial reasons
+- [Workspaces](workspaces.md) — optional: links owned by workspaces with several members, and the provisioning API
 - [Audit log](audit.md) — recorded actions, write path, and the admin surface
 - [Real-time updates (SSE)](events.md) — the events broker and the SPA's live updates
 

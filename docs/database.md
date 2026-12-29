@@ -440,6 +440,25 @@ updated or deleted.
 
 ---
 
+### `workspaces`, `workspace_members` — `000029_create_workspaces.up.sql`
+
+Empty unless [workspaces](workspaces.md) are on (#0201). The migration also adds
+`users.kind` (`'person'`, or `'workspace'` for the row that owns a workspace's
+links; a CHECK keeps such a row without a subject or admin rights).
+
+| Column | Type | Notes |
+|---|---|---|
+| `workspaces.owner_id` | `BIGINT` | Primary key, FK → `users(id)`: the `kind='workspace'` row |
+| `workspaces.external_id` | `TEXT` | The provisioner's id, unique, never used again |
+| `workspaces.state` | `TEXT` | `active`, `suspended` or `removed` |
+| `workspaces.links_live` | `BOOLEAN` | False while its short links are stopped |
+| `workspaces.revision`, `revision_op`, `revision_hash` | | The last change of members or state, to recognise a repeated or late call |
+| `workspace_members.owner_id`, `subject` | `BIGINT`, `TEXT` | Primary key. The subject may not have signed in yet |
+
+The down migration refuses while a workspace exists.
+
+---
+
 ### `url_filter_rules` — `000008_create_url_filter_rules.up.sql`
 
 Admin-managed regex patterns evaluated in the Go service (not in PostgreSQL)
@@ -509,6 +528,7 @@ users ──< links ──< clicks
   │
   ├──< sessions
   ├──< api_tokens (user_id; soft-revoked, never deleted)
+  ├──  workspaces (owner_id; users.kind = 'workspace') ──< workspace_members
   ├──< idempotency_keys (user_id, ON DELETE CASCADE; 24 h, #0147)
   ├──< passkey_credentials
   ├──< pending_registrations ──< webauthn_challenges

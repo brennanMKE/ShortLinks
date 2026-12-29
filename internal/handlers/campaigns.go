@@ -311,12 +311,12 @@ func (h *CampaignsHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	win := reports.ResolveWindows(params, now, nil).Current
 
-	rows, err := h.store.ListCampaignsForUser(r.Context(), u.ID)
+	rows, err := h.store.ListCampaignsForUser(r.Context(), u.OwnerID())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
-	daily, err := h.store.CampaignDailyClicks(r.Context(), u.ID, win.Start, win.End, win.TZName)
+	daily, err := h.store.CampaignDailyClicks(r.Context(), u.OwnerID(), win.Start, win.End, win.TZName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
@@ -411,7 +411,7 @@ func (h *CampaignsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := campaigns.NewCampaign{
-		UserID:             u.ID,
+		UserID:             u.OwnerID(),
 		Name:               name,
 		Description:        strings.TrimSpace(req.Description),
 		StartsAt:           req.StartsAt,
@@ -425,9 +425,10 @@ func (h *CampaignsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actor := u.ID
+	owner := u.OwnerID()
 	entry := audit.Entry{
 		ActorID:    &actor,
-		UserID:     &actor,
+		UserID:     &owner,
 		Action:     audit.ActionCampaignCreated,
 		TargetType: audit.TargetCampaign,
 		Metadata:   map[string]any{"name": name},
@@ -507,7 +508,7 @@ func (h *CampaignsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlugWithCounts(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlugWithCounts(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through to build the detail view.
@@ -519,7 +520,7 @@ func (h *CampaignsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	linkRows, err := h.links.ListLinksForCampaign(r.Context(), u.ID, c.ID)
+	linkRows, err := h.links.ListLinksForCampaign(r.Context(), u.OwnerID(), c.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
@@ -659,7 +660,7 @@ func (h *CampaignsHandler) Stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -778,7 +779,7 @@ func (h *CampaignsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	// otherwise silently produce an inverted, always-empty window). A miss here
 	// (not found / not owned) is reported the same way UpdateCampaign itself
 	// would report it, so this adds no new information a non-owner could use.
-	current, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	current, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	if err != nil {
 		if errors.Is(err, campaigns.ErrCampaignNotFound) {
 			writeError(w, http.StatusNotFound, "campaign not found")
@@ -853,16 +854,17 @@ func (h *CampaignsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actor := u.ID
+	owner := u.OwnerID()
 	entry := audit.Entry{
 		ActorID:    &actor,
-		UserID:     &actor,
+		UserID:     &owner,
 		Action:     audit.ActionCampaignUpdated,
 		TargetType: audit.TargetCampaign,
 		Metadata:   map[string]any{"slug": slug},
 		IP:         clientIP(r),
 	}
 
-	updated, err := h.store.UpdateCampaign(r.Context(), u.ID, slug, upd, h.auditor, entry)
+	updated, err := h.store.UpdateCampaign(r.Context(), u.OwnerID(), slug, upd, h.auditor, entry)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, toCampaignView(updated))
@@ -895,23 +897,24 @@ func (h *CampaignsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	// Read the campaign (scoped to the caller) BEFORE deleting so the audit
 	// metadata carries its name. A miss here only weakens the audit entry; the
 	// delete below still runs and returns the right status.
-	existing, existingErr := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	existing, existingErr := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 
 	actor := u.ID
+	owner := u.OwnerID()
 	meta := map[string]any{"slug": slug}
 	if existingErr == nil {
 		meta["name"] = existing.Name
 	}
 	entry := audit.Entry{
 		ActorID:    &actor,
-		UserID:     &actor,
+		UserID:     &owner,
 		Action:     audit.ActionCampaignDeleted,
 		TargetType: audit.TargetCampaign,
 		Metadata:   meta,
 		IP:         clientIP(r),
 	}
 
-	err := h.store.DeleteCampaign(r.Context(), u.ID, slug, h.auditor, entry)
+	err := h.store.DeleteCampaign(r.Context(), u.OwnerID(), slug, h.auditor, entry)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"message": "Campaign deleted"})
@@ -945,7 +948,7 @@ func (h *CampaignsHandler) ListLinks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -957,7 +960,7 @@ func (h *CampaignsHandler) ListLinks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.links.ListLinksForCampaign(r.Context(), u.ID, c.ID)
+	rows, err := h.links.ListLinksForCampaign(r.Context(), u.OwnerID(), c.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
@@ -1057,7 +1060,7 @@ func (h *CampaignsHandler) AssignLinks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1071,7 +1074,7 @@ func (h *CampaignsHandler) AssignLinks(w http.ResponseWriter, r *http.Request) {
 
 	assigned := make([]links.Link, 0, len(keys))
 	for _, key := range keys {
-		link, err := h.links.GetLink(r.Context(), u.ID, key)
+		link, err := h.links.GetLink(r.Context(), u.OwnerID(), key)
 		switch {
 		case err == nil:
 			// fall through.
@@ -1084,24 +1087,25 @@ func (h *CampaignsHandler) AssignLinks(w http.ResponseWriter, r *http.Request) {
 		}
 
 		actor := u.ID
+		owner := u.OwnerID()
 		linkID := link.ID
 		entry := audit.Entry{
 			ActorID:    &actor,
-			UserID:     &actor,
+			UserID:     &owner,
 			Action:     audit.ActionCampaignLinkAssigned,
 			TargetType: audit.TargetLink,
 			TargetID:   &linkID,
 			Metadata:   map[string]any{"key": link.Key, "campaign_slug": c.Slug, "campaign_id": c.ID},
 			IP:         clientIP(r),
 		}
-		if err := h.store.AssignLinkToCampaign(r.Context(), u.ID, c.ID, link.ID, h.auditor, entry); err != nil {
+		if err := h.store.AssignLinkToCampaign(r.Context(), u.OwnerID(), c.ID, link.ID, h.auditor, entry); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 
 		// Re-read so the response reflects the post-assignment state
 		// (campaign_id/campaign_name/campaign_slug now set).
-		updated, err := h.links.GetLink(r.Context(), u.ID, key)
+		updated, err := h.links.GetLink(r.Context(), u.OwnerID(), key)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
@@ -1137,7 +1141,7 @@ func (h *CampaignsHandler) UnassignLink(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1149,7 +1153,7 @@ func (h *CampaignsHandler) UnassignLink(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	link, err := h.links.GetLink(r.Context(), u.ID, key)
+	link, err := h.links.GetLink(r.Context(), u.OwnerID(), key)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1162,10 +1166,11 @@ func (h *CampaignsHandler) UnassignLink(w http.ResponseWriter, r *http.Request) 
 	}
 
 	actor := u.ID
+	owner := u.OwnerID()
 	linkID := link.ID
 	entry := audit.Entry{
 		ActorID:    &actor,
-		UserID:     &actor,
+		UserID:     &owner,
 		Action:     audit.ActionCampaignLinkUnassigned,
 		TargetType: audit.TargetLink,
 		TargetID:   &linkID,
@@ -1173,7 +1178,7 @@ func (h *CampaignsHandler) UnassignLink(w http.ResponseWriter, r *http.Request) 
 		IP:         clientIP(r),
 	}
 
-	err = h.store.UnassignLinkFromCampaign(r.Context(), u.ID, c.ID, link.ID, h.auditor, entry)
+	err = h.store.UnassignLinkFromCampaign(r.Context(), u.OwnerID(), c.ID, link.ID, h.auditor, entry)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]string{"message": "Link unassigned"})
@@ -1381,7 +1386,7 @@ func (h *CampaignsHandler) BatchCreateLinks(w http.ResponseWriter, r *http.Reque
 		keyLength = *req.KeyLength
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1521,9 +1526,10 @@ func (h *CampaignsHandler) BatchCreateLinks(w http.ResponseWriter, r *http.Reque
 
 				if h.auditor != nil {
 					actor := u.ID
+					owner := u.OwnerID()
 					h.auditor.Record(r.Context(), audit.Entry{
 						ActorID:    &actor,
-						UserID:     &actor,
+						UserID:     &owner,
 						Action:     audit.ActionLinkDenied,
 						TargetType: audit.TargetLink,
 						TargetID:   nil,
@@ -1556,7 +1562,7 @@ func (h *CampaignsHandler) BatchCreateLinks(w http.ResponseWriter, r *http.Reque
 	newLinks := make([]links.NewLink, 0, len(rows))
 	for _, row := range rows {
 		newLinks = append(newLinks, links.NewLink{
-			UserID:         u.ID,
+			UserID:         u.OwnerID(),
 			DestinationURL: row.DestinationURL,
 			Title:          row.Title,
 			CampaignID:     &campaignID,
@@ -1596,11 +1602,12 @@ func (h *CampaignsHandler) BatchCreateLinks(w http.ResponseWriter, r *http.Reque
 	// singly with campaign_id set.
 	if h.auditor != nil {
 		actor := u.ID
+		owner := u.OwnerID()
 		for _, l := range created {
 			lid := l.ID
 			h.auditor.Record(r.Context(), audit.Entry{
 				ActorID:    &actor,
-				UserID:     &actor,
+				UserID:     &owner,
 				Action:     audit.ActionLinkCreated,
 				TargetType: audit.TargetLink,
 				TargetID:   &lid,
@@ -1667,7 +1674,7 @@ func (h *CampaignsHandler) QRZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -1679,7 +1686,7 @@ func (h *CampaignsHandler) QRZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.links.ListLinksForCampaign(r.Context(), u.ID, c.ID)
+	rows, err := h.links.ListLinksForCampaign(r.Context(), u.OwnerID(), c.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return

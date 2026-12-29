@@ -45,6 +45,13 @@ redirect-based sign-in flow (#0133) use the stand-in:
   production. It is a stand-in only; the real provider is exercised in the
   Postgres integration tests (#0132).
 
+## Trying workspaces locally
+
+`WORKSPACES_ENABLED=true ./scripts/dev.sh` puts the dev user in three made-up
+workspaces, one of them suspended (#0201). There is no provisioning API there: that
+needs Postgres and Portiko sign-in, as below. The workspace tests fail without
+`TEST_DATABASE_URL` instead of skipping; `go test -short ./...` leaves them out.
+
 ## Trying external mode locally
 
 External mode (`PORTIKO_ISSUER`, #0194) needs Postgres and a running Portiko

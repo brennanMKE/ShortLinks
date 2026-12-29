@@ -33,8 +33,9 @@ type apiTokenStore interface {
 // only be driven from the browser UI — never by an API token (which could
 // otherwise mint more of itself) and never by a bearer session.
 type APITokensHandler struct {
-	store   apiTokenStore
-	auditor *audit.Logger // nil disables audit writes (dev mode, unit tests)
+	store      apiTokenStore
+	auditor    *audit.Logger // nil disables audit writes (dev mode, unit tests)
+	workspaces bool
 }
 
 // NewAPITokensHandler constructs an APITokensHandler.
@@ -70,6 +71,13 @@ func toAPITokenView(t auth.APIToken, now time.Time) apiTokenView {
 		CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt,
 		LastUsedIP: t.LastUsedIP, RevokedAt: t.RevokedAt,
 	}
+}
+
+// WithWorkspaces refuses new tokens (#0201): with workspaces on, a key belongs
+// to a workspace and only the provisioning API makes one.
+func (h *APITokensHandler) WithWorkspaces(on bool) *APITokensHandler {
+	h.workspaces = on
+	return h
 }
 
 // List handles GET /account/api-tokens.
@@ -114,6 +122,11 @@ func (h *APITokensHandler) Create(w http.ResponseWriter, r *http.Request) {
 	u, ok := middleware.UserFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+
+	if h.workspaces {
+		writeError(w, http.StatusForbidden, "workspace_keys_are_provisioned")
 		return
 	}
 

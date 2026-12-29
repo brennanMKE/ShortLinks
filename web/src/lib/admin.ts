@@ -319,6 +319,21 @@ export const AUDIT_ACTION_GROUPS: readonly { label: string; actions: readonly st
   { label: 'Settings', actions: ['settings.updated'] },
 ];
 
+/** The actions of workspaces (#0201), offered only where they are on. */
+export const WORKSPACE_ACTION_GROUP: { label: string; actions: readonly string[] } = {
+  label: 'Workspace',
+  actions: [
+    'workspace.created',
+    'workspace.renamed',
+    'workspace.members_changed',
+    'workspace.key_set',
+    'workspace.key_ended',
+    'workspace.suspended',
+    'workspace.resumed',
+    'workspace.removed',
+  ],
+};
+
 export type AuditRange = 'all' | '24h' | '7d' | '30d' | 'custom';
 
 export const AUDIT_RANGES: readonly { id: AuditRange; label: string }[] = [
@@ -332,6 +347,8 @@ export const AUDIT_RANGES: readonly { id: AuditRange; label: string }[] = [
 export interface AuditFilters {
   /** Exact account email, or '' for everyone. */
   email: string;
+  /** Workspace id (#0201); absent for all. */
+  workspace?: string;
   /** Selected actions; empty means all. */
   actions: string[];
   range: AuditRange;
@@ -365,7 +382,9 @@ export function parseAuditQuery(q: URLSearchParams): AuditFilters {
   const date = (v: string | null) => (v && DATE_RE.test(v) ? v : '');
   const instant = (v: string | null) => (v && !Number.isNaN(Date.parse(v)) ? v : '');
   const page = Number(q.get('page'));
+  const workspace = (q.get('workspace') ?? '').trim();
   return {
+    ...(workspace ? { workspace } : {}),
     email: (q.get('email') ?? '').trim(),
     actions: (q.get('action') ?? '')
       .split(',')
@@ -383,6 +402,7 @@ export function parseAuditQuery(q: URLSearchParams): AuditFilters {
 export function auditQueryString(f: AuditFilters): string {
   const p = new URLSearchParams();
   if (f.email) p.set('email', f.email);
+  if (f.workspace) p.set('workspace', f.workspace);
   if (f.actions.length > 0) p.set('action', f.actions.join(','));
   if (f.range !== 'all') p.set('range', f.range);
   if (f.since && f.range !== 'all' && f.range !== 'custom') p.set('since', f.since);
@@ -397,7 +417,7 @@ export function auditQueryString(f: AuditFilters): string {
 
 /** Whether any filter narrows the log (page does not count). */
 export function hasAuditFilters(f: AuditFilters): boolean {
-  return f.email !== '' || f.actions.length > 0 || f.range !== 'all';
+  return f.email !== '' || !!f.workspace || f.actions.length > 0 || f.range !== 'all';
 }
 
 const RANGE_MS: Record<string, number> = {

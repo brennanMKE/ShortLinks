@@ -175,6 +175,23 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
+type actorKey struct{}
+
+// WithActor records who is acting, for stores that are given only the owner.
+// They differ inside a workspace (#0201): the workspace owns the link, a person
+// changes it.
+func WithActor(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, actorKey{}, id)
+}
+
+// ActorFrom returns the acting user set by WithActor, or fallback.
+func ActorFrom(ctx context.Context, fallback int64) int64 {
+	if id, ok := ctx.Value(actorKey{}).(int64); ok {
+		return id
+	}
+	return fallback
+}
+
 // apiTokenKey is the context key under which WithAPIToken stores the token a
 // request authenticated with.
 type apiTokenKey struct{}

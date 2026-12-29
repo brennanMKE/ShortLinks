@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/brennanMKE/ShortLinks/internal/auth"
 	"github.com/brennanMKE/ShortLinks/internal/middleware"
 )
 
@@ -47,6 +48,21 @@ type meResponse struct {
 	// APIToken is present only when the request authenticated with an API
 	// token, so a script or agent can confirm which token it is using.
 	APIToken *meAPIToken `json:"api_token,omitempty"`
+	// Workspace is the open workspace, and Workspaces every one the person is a
+	// member of (#0201). Both are absent when workspaces are off. Workspaces is
+	// absent for an API key, and an empty list for a person who has none.
+	Workspace  *meWorkspace   `json:"workspace,omitempty"`
+	Workspaces *[]meWorkspace `json:"workspaces,omitempty"`
+}
+
+type meWorkspace struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Suspended bool   `json:"suspended"`
+}
+
+func toMeWorkspace(w *auth.Workspace) meWorkspace {
+	return meWorkspace{ID: w.ID, Name: w.Name, Suspended: w.Suspended()}
 }
 
 type meAPIToken struct {
@@ -73,6 +89,17 @@ func (h *MeHandler) Me(w http.ResponseWriter, r *http.Request) {
 	}
 	if u.ViaAPIToken() {
 		resp.APIToken = &meAPIToken{ID: u.APITokenID, Name: u.APITokenName, ReadOnly: u.ReadOnly}
+	}
+	if u.Workspace != nil {
+		ws := toMeWorkspace(u.Workspace)
+		resp.Workspace = &ws
+	}
+	if list, on := middleware.WorkspacesFromContext(r.Context()); on {
+		out := make([]meWorkspace, 0, len(list))
+		for i := range list {
+			out = append(out, toMeWorkspace(&list[i]))
+		}
+		resp.Workspaces = &out
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

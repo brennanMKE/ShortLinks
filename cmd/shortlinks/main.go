@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -32,6 +33,7 @@ import (
 	"github.com/brennanMKE/ShortLinks/internal/openapi"
 	"github.com/brennanMKE/ShortLinks/internal/reports"
 	"github.com/brennanMKE/ShortLinks/internal/siteassets"
+	"github.com/brennanMKE/ShortLinks/internal/workspaces"
 	"github.com/brennanMKE/ShortLinks/web"
 )
 
@@ -137,12 +139,24 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 	auditLogger := audit.New(pool)
 
 	store := auth.NewStore(pool)
+	// Workspaces (#0201), off by default.
+	wsStore := workspaces.NewStore(pool, auditLogger)
+	if cfg.WorkspacesEnabled {
+		personal, err := wsStore.CheckStart(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if personal > 0 {
+			slog.Warn("workspaces are on: links and campaigns owned by people cannot be reached", "count", personal)
+		}
+		store.EnableWorkspaces()
+	}
 	regSvc := auth.NewRegistrationService(store, wa, mailer, auditLogger, cfg)
 	loginSvc := auth.NewLoginService(store, wa, mailer, auditLogger, slog.Default())
 	recoverSvc := auth.NewRecoveryService(store, wa, mailer, auditLogger)
 	authH := handlers.NewAuthHandler(regSvc, loginSvc, recoverSvc, slog.Default())
 	credsH := handlers.NewCredentialsHandler(store, auditLogger)
-	settingsH := handlers.NewSettingsHandler(store, auditLogger, cfg.BaseURL)
+	settingsH := handlers.NewSettingsHandler(store, auditLogger, cfg.BaseURL).WithWorkspaces(cfg.WorkspacesEnabled)
 	// Admin user management (#0028): list/detail/deactivate/reactivate. The
 	// deactivate/reactivate paths write their account.deactivated/reactivated audit
 	// row inside the store's transaction (WriteTx) so it commits atomically with
@@ -185,6 +199,7 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 		return nil, nil, nil, err
 	}
 	resolver := links.NewResolver(redirectCache, linkStore)
+	wsStore.OnLinksChanged = resolver.EvictAll
 	ipHasher, err := clicks.NewIPHasher(cfg.SessionSecret)
 	if err != nil {
 		redirectCache.Close()
@@ -195,7 +210,7 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 	// The sweeper stops with ctx (the process lifetime in production).
 	// The same job prunes expired Idempotency-Key records (#0147).
 	// Built here, ahead of the sweeper, because a purge invalidates its activity cache (#0183).
-	homeH := handlers.NewHomeHandler(store).WithActivity(handlers.PublicActivityFunc(pool, cfg.DefaultTimezone, cfg.BaseURL)).WithHero(siteassets.NewStore(pool), auditLogger).WithPortiko(cfg.PortikoActive())
+	homeH := handlers.NewHomeHandler(store).WithActivity(handlers.PublicActivityFunc(pool, cfg.DefaultTimezone, cfg.BaseURL)).WithHero(siteassets.NewStore(pool), auditLogger).WithPortiko(cfg.PortikoActive()).WithWorkspaces(cfg.WorkspacesEnabled)
 	idemStore := idempotency.NewStore(pool)
 	go clicks.NewSweeper(pool, slog.Default()).
 		WithPrune("pruned expired idempotency keys", idemStore.Prune).
@@ -209,6 +224,10 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 				homeH.InvalidateActivity()
 			}
 			return int64(len(purged)), err
+		}).
+		// #0201: finish deleting removed workspaces, if that was interrupted.
+		WithPrune("deleted links of removed workspaces", func(c context.Context, _ time.Time) (int64, error) {
+			return wsStore.PurgeRemoved(c)
 		}).
 		Run(ctx)
 	statsStore := clicks.NewStatsStore(pool)
@@ -276,7 +295,7 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 	// API tokens: the /api/* data routes additionally accept an "slk_" bearer
 	// token (requireAPI), while minting/revoking tokens is browser-cookie only
 	// (requireCookie) so a token can never be used to create more tokens.
-	apiTokensH := handlers.NewAPITokensHandler(store, auditLogger)
+	apiTokensH := handlers.NewAPITokensHandler(store, auditLogger).WithWorkspaces(cfg.WorkspacesEnabled)
 	requireAPI := middleware.RequireSessionOrAPIToken(store, store, middleware.DefaultAPITokenLimits())
 	requireCookie := middleware.RequireCookieSession(store)
 	// With PORTIKO_ENABLED the same four guards authenticate through Portiko's rp
@@ -291,6 +310,19 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 		}
 		requireAPI = middleware.RequireGuardOrAPIToken(portal.RequireSession, store, middleware.DefaultAPITokenLimits())
 		requireCookie = middleware.RequireCookieGuard(portal.RequireSession)
+	}
+
+	if cfg.WorkspacesEnabled {
+		requireAPI = scoped(requireAPI, store)
+		gate := events.NewGate()
+		wsStore.OnAccessChanged = gate.Notify
+		eventsH.WithGate(gate, func(c context.Context, u *middleware.AuthUser) bool {
+			ok, err := store.WorkspaceAccess(c, u.OwnerID(), u.ID, u.APITokenID)
+			if err != nil {
+				slog.Warn("events: checking workspace access; closing the stream", "err", err)
+			}
+			return err == nil && ok
+		})
 	}
 
 	handler, patterns := buildMux(cfg, pool,
@@ -308,7 +340,38 @@ func newPostgresHandler(ctx context.Context, cfg *config.Config, pool *pgxpool.P
 		redirectCache.Close()
 		return nil, nil, nil, err
 	}
+	if cfg.WorkspacesEnabled {
+		var provisioning []string
+		handler, provisioning = mountProvisioning(ctx, cfg, wsStore, handler)
+		patterns = append(patterns, provisioning...)
+	}
 	return handler, patterns, func() { closePortiko(); redirectCache.Close() }, nil
+}
+
+// scoped makes requireAPI also settle which workspace a request reaches (#0201).
+func scoped(requireAPI func(http.Handler) http.Handler, lister middleware.WorkspaceLister) func(http.Handler) http.Handler {
+	scope := middleware.ScopeToWorkspace(lister)
+	return func(next http.Handler) http.Handler { return requireAPI(scope(next)) }
+}
+
+// mountProvisioning serves the workspace provisioning API (#0201) in front of
+// next. Everything under its prefix needs the provisioning token, unknown paths
+// included.
+func mountProvisioning(ctx context.Context, cfg *config.Config, store *workspaces.Store, next http.Handler) (http.Handler, []string) {
+	mux := http.NewServeMux()
+	var patterns []string
+	for pattern, h := range workspaces.NewAPI(ctx, store).Routes() {
+		mux.Handle(pattern, h)
+		patterns = append(patterns, pattern)
+	}
+	guarded := middleware.RequireProvisioningToken(cfg.WorkspacesProvisioningHashes)(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/provisioning/") {
+			guarded.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}), patterns
 }
 
 // serveDevMode boots the app without PostgreSQL using the in-memory dev store.
@@ -398,6 +461,10 @@ func serveDevMode(cfg *config.Config) error {
 	apiTokensH := handlers.NewAPITokensHandler(ds, nil)
 	requireAPI := middleware.RequireSessionOrAPIToken(ds, ds, middleware.DefaultAPITokenLimits())
 	requireCookie := middleware.RequireCookieSession(ds)
+	if cfg.WorkspacesEnabled {
+		requireAPI = scoped(requireAPI, devstore.Workspaces{})
+		apiTokensH.WithWorkspaces(true)
+	}
 
 	handler, _ := buildMux(cfg, ds,
 		authH, credsH, settingsH, adminUsersH, adminAuditH,

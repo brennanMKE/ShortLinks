@@ -55,7 +55,7 @@ func (h *ReportsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
-	env, err := h.svc.Run(r.Context(), u.ID, r.PathValue("name"), r.URL.Query())
+	env, err := h.svc.Run(r.Context(), u.OwnerID(), r.PathValue("name"), r.URL.Query())
 	if err != nil {
 		var pe *reports.ParamError
 		var nf *reports.NotFoundError

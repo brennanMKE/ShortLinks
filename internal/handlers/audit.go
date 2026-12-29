@@ -128,6 +128,7 @@ func (h *AdminAuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	f.Email = strings.TrimSpace(q.Get("email"))
+	f.Workspace = strings.TrimSpace(q.Get("workspace"))
 	for _, a := range strings.Split(q.Get("action"), ",") {
 		if a = strings.TrimSpace(a); a != "" {
 			f.Actions = append(f.Actions, a)

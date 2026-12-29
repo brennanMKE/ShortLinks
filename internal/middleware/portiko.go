@@ -72,6 +72,14 @@ func (w *unauthWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+// Flush passes through, or the live event stream could not run behind a Portiko
+// session: it needs an http.Flusher (#0201).
+func (w *unauthWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok && !w.swapped {
+		f.Flush()
+	}
+}
+
 func (w *unauthWriter) Write(b []byte) (int, error) {
 	if w.swapped {
 		return len(b), nil

@@ -412,7 +412,7 @@ func (h *CampaignsHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := h.store.GetCampaignBySlug(r.Context(), u.ID, slug)
+	c, err := h.store.GetCampaignBySlug(r.Context(), u.OwnerID(), slug)
 	switch {
 	case err == nil:
 		// fall through.
@@ -452,7 +452,7 @@ func (h *CampaignsHandler) Export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	linkRows, err := h.links.ListLinksForCampaign(r.Context(), u.ID, c.ID)
+	linkRows, err := h.links.ListLinksForCampaign(r.Context(), u.OwnerID(), c.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return

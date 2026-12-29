@@ -26,6 +26,10 @@ func registerIdentityTools(b *Builder) {
 	}, func(ctx context.Context, c *Caller, _ noInput) (*mcp.CallToolResult, error) {
 		return proxy(ctx, c, http.MethodGet, "/api/me", nil, nil, nil, func(m map[string]any) string {
 			s := "Signed in as " + str(m, "email")
+			// A workspace's key is nobody's account (#0201).
+			if ws, ok := m["workspace"].(map[string]any); ok {
+				s = "Connected to workspace " + str(ws, "name")
+			}
 			if t, ok := m["api_token"].(map[string]any); ok {
 				s += fmt.Sprintf(" with token %q", str(t, "name"))
 				if ro, _ := t["read_only"].(bool); ro {

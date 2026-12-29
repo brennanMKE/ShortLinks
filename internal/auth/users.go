@@ -55,6 +55,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]ManagedUser, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, email, is_admin, active, created_at, last_login_at
 		   FROM users
+		  WHERE kind = 'person'
 		  ORDER BY id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("auth: listing users: %w", err)
@@ -89,7 +90,7 @@ func (s *Store) GetUser(ctx context.Context, id int64) (UserDetail, error) {
 		        (SELECT COUNT(*) FROM links l WHERE l.user_id = u.id)               AS link_count,
 		        (SELECT COUNT(*) FROM passkey_credentials c WHERE c.user_id = u.id) AS passkey_count
 		   FROM users u
-		  WHERE u.id = $1`, id,
+		  WHERE u.id = $1 AND u.kind = 'person'`, id,
 	).Scan(&d.ID, &d.Email, &d.IsAdmin, &d.Active, &d.CreatedAt, &lastLogin, &d.LinkCount, &d.PasskeyCount)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -129,7 +130,7 @@ func (s *Store) DeactivateUser(ctx context.Context, id int64, auditor *audit.Log
 	// race-free against a concurrent deactivate or a promotion.
 	var isAdmin, active bool
 	err = tx.QueryRow(ctx,
-		`SELECT is_admin, active FROM users WHERE id = $1 FOR UPDATE`, id,
+		`SELECT is_admin, active FROM users WHERE id = $1 AND kind = 'person' FOR UPDATE`, id,
 	).Scan(&isAdmin, &active)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -201,7 +202,7 @@ func (s *Store) ReactivateUser(ctx context.Context, id int64, auditor *audit.Log
 
 	var active bool
 	err = tx.QueryRow(ctx,
-		`SELECT active FROM users WHERE id = $1 FOR UPDATE`, id,
+		`SELECT active FROM users WHERE id = $1 AND kind = 'person' FOR UPDATE`, id,
 	).Scan(&active)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

@@ -189,7 +189,7 @@ func Import(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, dryRun 
 }
 
 func loadUsers(ctx context.Context, pool *pgxpool.Pool) ([]slUser, error) {
-	rows, err := pool.Query(ctx, `SELECT id, email, created_at, last_login_at, subject FROM users ORDER BY id`)
+	rows, err := pool.Query(ctx, `SELECT id, email, created_at, last_login_at, subject FROM users WHERE kind = 'person' ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("idp: reading users: %w", err)
 	}

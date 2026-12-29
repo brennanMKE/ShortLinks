@@ -10,6 +10,7 @@
   import { listAudit } from './api';
   import {
     AUDIT_ACTION_GROUPS,
+    WORKSPACE_ACTION_GROUP,
     AUDIT_RANGES,
     DEFAULT_AUDIT_FILTERS,
     actorLabel,
@@ -25,6 +26,8 @@
     type AuditFilters,
     type AuditRange,
   } from './admin';
+  import { currentUser } from './stores';
+  import { workspacesOn } from './workspace';
   import { getRoute, replace } from './hashRouter.svelte';
   import type { AdminUser, AuditEntry } from './types';
   import Button from './Button.svelte';
@@ -48,11 +51,13 @@
   const filters = $derived(parseAuditQuery(getRoute().query));
   const queryKey = $derived(auditQueryString(filters));
   const actionValue = $derived(filters.actions.join(','));
-  const groupValues = $derived(AUDIT_ACTION_GROUPS.map((g) => g.actions.join(',')));
+  const wsOn = $derived(workspacesOn($currentUser));
+  const groups = $derived(wsOn ? [...AUDIT_ACTION_GROUPS, WORKSPACE_ACTION_GROUP] : AUDIT_ACTION_GROUPS);
+  const groupValues = $derived(groups.map((g) => g.actions.join(',')));
   const knownAction = $derived(
     actionValue === '' ||
       groupValues.includes(actionValue) ||
-      AUDIT_ACTION_GROUPS.some((g) => g.actions.includes(actionValue)),
+      groups.some((g) => g.actions.includes(actionValue)),
   );
 
   let entries = $state<AuditEntry[]>([]);
@@ -71,6 +76,7 @@
     try {
       const res = await listAudit(f.page, PER_PAGE, {
         email: f.email || undefined,
+        workspace: f.workspace || undefined,
         actions: f.actions,
         ...auditTimeBounds(f),
       });
@@ -118,7 +124,10 @@
   }
 
   function targetText(e: AuditEntry): string {
-    return e.target_type === 'user' && e.user_email ? e.user_email : targetLabel(e);
+    if ((e.target_type === 'user' || e.target_type === 'workspace') && e.user_email) return e.user_email;
+    // The row belongs to a workspace when somebody else acted, or its key did (#0201).
+    const inWorkspace = wsOn && e.user_email && e.user_id !== e.actor_id ? ` in ${e.user_email}` : '';
+    return targetLabel(e) + inWorkspace;
   }
 
   const columns: Column<AuditEntry>[] = [
@@ -142,12 +151,26 @@
         placeholder="Any user"
       />
     </div>
+    {#if wsOn}
+      <div class="f">
+        <label class="f-label" for="audit-workspace">Workspace</label>
+        <input
+          id="audit-workspace"
+          type="text"
+          placeholder="Any workspace id"
+          autocapitalize="off"
+          spellcheck="false"
+          value={filters.workspace}
+          onchange={(e) => setFilters({ workspace: e.currentTarget.value.trim() })}
+        />
+      </div>
+    {/if}
     <div class="f">
       <label class="f-label" for="audit-action">Action</label>
       <select id="audit-action" value={actionValue} onchange={(e) => setAction(e.currentTarget.value)}>
         <option value="">All actions</option>
         {#if !knownAction}<option value={actionValue}>{actionValue}</option>{/if}
-        {#each AUDIT_ACTION_GROUPS as g, gi (g.label)}
+        {#each groups as g, gi (g.label)}
           <optgroup label={g.label}>
             {#if g.actions.length > 1}<option value={groupValues[gi]}>All {g.label.toLowerCase()} events</option>{/if}
             {#each g.actions as a (a)}<option value={a}>{a}</option>{/each}

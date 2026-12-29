@@ -63,6 +63,20 @@ type AuthUser struct {
 	APITokenID   int64
 	APITokenName string
 	ReadOnly     bool
+
+	// Workspace is the open workspace (#0201), nil when workspaces are off. For
+	// a workspace's API key, ID is the workspace itself: no person is acting.
+	Workspace *auth.Workspace
+}
+
+// OwnerID is whose data this request may read and change: the open workspace,
+// or the user when workspaces are off. Every owner-scoped store call takes this
+// and never ID, which only says who is acting (a source test enforces it).
+func (u *AuthUser) OwnerID() int64 {
+	if u.Workspace != nil {
+		return u.Workspace.OwnerID
+	}
+	return u.ID
 }
 
 // ViaAPIToken reports whether the request authenticated with an API token.

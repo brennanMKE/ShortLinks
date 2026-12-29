@@ -113,6 +113,7 @@ func RequireGuardOrAPIToken(sessionGuard func(http.Handler) http.Handler, tokens
 				APITokenID:   u.TokenID,
 				APITokenName: u.TokenName,
 				ReadOnly:     u.ReadOnly,
+				Workspace:    u.Workspace,
 			}
 			ctx := withUser(r.Context(), authUser)
 			ctx = audit.WithAPIToken(ctx, audit.APITokenRef{ID: u.TokenID, Name: u.TokenName})

@@ -22,6 +22,9 @@
   import Button from './lib/Button.svelte';
   import { reloadToSameURL, restoreScrollAfterReload, startVersionWatch } from './lib/versionCheck';
   import { setUnsaved } from './lib/unsavedWork';
+  import { needsWorkspace, openWorkspace, workspacesOn } from './lib/workspace';
+  import NoWorkspace from './lib/NoWorkspace.svelte';
+  import { pushToast } from './lib/toasts';
 
   // 'loading': the initial /api/me check (or the magic-link path check) is
   // still in flight. 'verify-register'/'verify-recover': a magic-link landing
@@ -57,6 +60,9 @@
   const showHome = $derived(
     shouldShowHome($currentUser !== null, getRoute().path, homeInfo),
   );
+
+  // Signed in with workspaces on and in none (#0201).
+  const noWorkspace = $derived(workspacesOn($currentUser) && $currentUser?.workspace === undefined);
 
   // Redirects away from a route currentUser doesn't belong on: signed-out on
   // a protected route bounces to /login (preserving it as the `redirect`
@@ -159,7 +165,9 @@
     }
 
     try {
-      currentUser.set(await getMe());
+      const { user, missing } = await openWorkspace(getMe);
+      currentUser.set(user);
+      if (missing) pushToast({ message: 'That address is for a workspace you are not in.' });
       clearAutoRedirectGuard(); // signed in: the redirect worked
     } catch {
       // A 401 (signed out) or any other failure (network/server) both land
@@ -203,7 +211,7 @@
   <Home info={homeInfo} />
 {:else if $currentUser !== null && getRoute().path !== '/login'}
   <AppShell>
-    <Router />
+    {#if noWorkspace && needsWorkspace(getRoute().path)}<NoWorkspace />{:else}<Router />{/if}
   </AppShell>
 {:else}
   <Router />

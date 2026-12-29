@@ -81,6 +81,14 @@ Constants are defined in `internal/audit/actions.go`. Every call site references
 |---|---|---|---|
 | `settings.updated` | `ActionSettingsUpdated` | Admin changes a runtime setting (e.g. `registrations_enabled`) | acting admin |
 
+### Workspaces (#0201)
+
+`workspace.created`, `.renamed`, `.members_changed`, `.key_set`, `.key_ended`,
+`.suspended`, `.resumed` and `.removed` are written by the
+[provisioning API](workspaces.md#provisioning-api), with a NULL actor and the
+workspace's row as `user_id`. With workspaces on, link and campaign rows carry the
+workspace in `user_id` and the person (or, for its key, the workspace) in `actor_id`.
+
 ---
 
 ## Write path
@@ -159,6 +167,7 @@ Query parameters:
 | `page` | 1 | — | 1-based; non-positive integers return 400 |
 | `per_page` | 50 | 200 | Clamped silently at 200 |
 | `user_id` | *(unset)* | — | Optional; filters to rows where `user_id` matches |
+| `workspace` | *(unset)* | — | Optional; a workspace id (#0201) |
 
 Response shape:
 

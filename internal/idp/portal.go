@@ -280,7 +280,7 @@ func (p *Portal) onSignIn(ctx context.Context, s *session.Session) error {
 			active   bool
 			existing *string
 		}
-		rows, err := tx.Query(ctx, `SELECT id, active, subject FROM users WHERE lower(email) = $1 FOR UPDATE`, email)
+		rows, err := tx.Query(ctx, `SELECT id, active, subject FROM users WHERE lower(email) = $1 AND kind = 'person' FOR UPDATE`, email)
 		if err != nil {
 			return err
 		}
@@ -317,14 +317,22 @@ func (p *Portal) onSignIn(ctx context.Context, s *session.Session) error {
 			if err != nil {
 				return err
 			}
+			if !on && p.cfg.WorkspacesEnabled {
+				// Being a member of a workspace lets a person in (#0201).
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE subject = $1)`, subject).Scan(&on); err != nil {
+					return err
+				}
+			}
 			if !on {
 				return ErrRegistrationClosed
 			}
 			var count int64
-			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE kind = 'person'`).Scan(&count); err != nil {
 				return err
 			}
-			admin := count == 0 || (p.cfg.AdminEmail != "" && email == strings.ToLower(strings.TrimSpace(p.cfg.AdminEmail)))
+			// With workspaces on the first person in is an ordinary member, so only
+			// ADMIN_EMAIL makes an admin.
+			admin := (count == 0 && !p.cfg.WorkspacesEnabled) || (p.cfg.AdminEmail != "" && email == strings.ToLower(strings.TrimSpace(p.cfg.AdminEmail)))
 			inserted, err := scanRow(tx.QueryRow(ctx,
 				`INSERT INTO users (email, is_admin, active, created_at, subject)
 				 VALUES ($1, $2, TRUE, now(), $3)

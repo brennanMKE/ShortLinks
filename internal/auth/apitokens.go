@@ -86,7 +86,13 @@ type APITokenUser struct {
 	TokenID   int64
 	TokenName string
 	ReadOnly  bool
+	// Workspace is set for a workspace's token (#0201); the SessionUser is then
+	// the workspace itself, with no email.
+	Workspace *Workspace
 }
+
+// APITokenDisplay returns the leading part of a token that is stored and shown.
+func APITokenDisplay(secret string) string { return secret[:min(len(secret), apiTokenDisplayLen)] }
 
 // HashAPIToken returns the digest stored in api_tokens.token_hash. A plain
 // SHA-256 (no salt, no KDF) is correct here: the input is 256 bits of
@@ -237,21 +243,30 @@ func (s *Store) ResolveAPIToken(ctx context.Context, token, ip string, now time.
 
 	var u APITokenUser
 	var lastUsed *time.Time
+	var wsID, wsName, wsState *string
 	err := s.pool.QueryRow(ctx,
-		`SELECT t.id, t.name, t.read_only, t.last_used_at, u.id, u.email
+		`SELECT t.id, t.name, t.read_only, t.last_used_at, u.id, u.email,
+		        w.external_id, w.name, w.state
 		   FROM api_tokens t
 		   JOIN users u ON u.id = t.user_id
+		   LEFT JOIN workspaces w ON w.owner_id = u.id
 		  WHERE t.token_hash = $1
 		    AND t.revoked_at IS NULL
 		    AND (t.expires_at IS NULL OR t.expires_at > $2)
-		    AND u.active`,
-		HashAPIToken(token), now,
-	).Scan(&u.TokenID, &u.TokenName, &u.ReadOnly, &lastUsed, &u.ID, &u.Email)
+		    AND CASE WHEN $3 THEN u.kind = 'workspace' AND w.state <> 'removed'
+		             ELSE u.kind = 'person' AND u.active END`,
+		HashAPIToken(token), now, s.workspaces,
+	).Scan(&u.TokenID, &u.TokenName, &u.ReadOnly, &lastUsed, &u.ID, &u.Email, &wsID, &wsName, &wsState)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return APITokenUser{}, ErrAPITokenInvalid
 	case err != nil:
 		return APITokenUser{}, fmt.Errorf("auth: resolving api token: %w", err)
+	}
+
+	if wsID != nil {
+		u.Email = "" // the row's email is a placeholder
+		u.Workspace = &Workspace{OwnerID: u.ID, ID: *wsID, Name: *wsName, State: *wsState}
 	}
 
 	if lastUsed == nil || now.Sub(*lastUsed) >= apiTokenTouchInterval {

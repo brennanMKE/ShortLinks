@@ -80,7 +80,7 @@ func Middleware(store *Store) func(http.Handler) http.Handler {
 			h.Write([]byte{0})
 			h.Write(body)
 
-			claim, err := store.Claim(r.Context(), user.ID, key, r.Method, r.URL.Path, h.Sum(nil), nowFunc())
+			claim, err := store.Claim(r.Context(), user.OwnerID(), key, r.Method, r.URL.Path, h.Sum(nil), nowFunc())
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "internal_error", "internal server error")
 				return
@@ -114,7 +114,7 @@ func Middleware(store *Store) func(http.Handler) http.Handler {
 			// detached from the request, which a client disconnect may cancel.
 			bg := context.WithoutCancel(r.Context())
 			release := func() {
-				ok, err := store.Release(bg, user.ID, key, claim.ClaimID)
+				ok, err := store.Release(bg, user.OwnerID(), key, claim.ClaimID)
 				if err != nil {
 					slog.Error("idempotency: release failed", slog.Any("error", err))
 				} else if !ok {
@@ -142,9 +142,9 @@ func Middleware(store *Store) func(http.Handler) http.Handler {
 					ContentType: rec.header.Get("Content-Type"),
 					Location:    rec.header.Get("Location"),
 				}
-				ok, err := store.Complete(bg, user.ID, key, claim.ClaimID, st)
+				ok, err := store.Complete(bg, user.OwnerID(), key, claim.ClaimID, st)
 				if err != nil {
-					ok, err = store.Complete(bg, user.ID, key, claim.ClaimID, st) // retry once
+					ok, err = store.Complete(bg, user.OwnerID(), key, claim.ClaimID, st) // retry once
 				}
 				switch {
 				case err != nil:

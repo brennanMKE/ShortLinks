@@ -46,6 +46,8 @@ type SettingsHandler struct {
 	// baseURL is the instance's own BASE_URL, used to reject a home_redirect_url
 	// that points back at this instance (#0125).
 	baseURL string
+	// workspaces refuses home_mode activity (#0201).
+	workspaces bool
 }
 
 // NewSettingsHandler constructs a SettingsHandler over the data layer. A nil
@@ -88,6 +90,12 @@ type patchSettingRequest struct {
 	Value string `json:"value"`
 }
 
+// WithWorkspaces records that workspaces are on (#0201).
+func (h *SettingsHandler) WithWorkspaces(on bool) *SettingsHandler {
+	h.workspaces = on
+	return h
+}
+
 // Patch handles PATCH /admin/settings. It updates one EXISTING setting key,
 // validates the value for known keys, and returns the full updated settings
 // list. An unknown key yields 400 (no arbitrary key creation, per the issue),
@@ -113,6 +121,11 @@ func (h *SettingsHandler) Patch(w http.ResponseWriter, r *http.Request) {
 	req.Value = normalizeSettingValue(req.Key, strings.TrimSpace(req.Value))
 	if err := validateSettingValue(req.Key, req.Value, h.baseURL); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if h.workspaces && req.Key == settingHomeMode && req.Value == homeModeActivity {
+		writeError(w, http.StatusBadRequest, "home_mode activity is not available with workspaces on: it lists links from every workspace")
 		return
 	}
 

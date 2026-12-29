@@ -55,7 +55,9 @@ func (s *Store) PurgeLink(ctx context.Context, userID int64, key string) (Purged
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	p, err := s.purgeTx(ctx, tx, userID, key, &userID, "", nil)
+	// In a workspace the owner is not the person acting (#0201).
+	actor := audit.ActorFrom(ctx, userID)
+	p, err := s.purgeTx(ctx, tx, userID, key, &actor, "", nil)
 	if err != nil {
 		return Purged{}, err
 	}

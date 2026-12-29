@@ -6,9 +6,9 @@ export interface NavTab {
   label: string;
 }
 
-/** The primary nav tabs. Admin is only offered to admins; Account lives in the avatar menu. */
-export function navTabs(isAdmin: boolean): NavTab[] {
-  const tabs: NavTab[] = [
+/** The primary nav tabs. Admin is only offered to admins; Account lives in the avatar menu. Without a workspace open (#0201) there is no data to show. */
+export function navTabs(isAdmin: boolean, hasData = true): NavTab[] {
+  const tabs: NavTab[] = !hasData ? [] : [
     { to: '/', label: 'Overview' },
     { to: '/links', label: 'Links' },
     { to: '/campaigns', label: 'Campaigns' },

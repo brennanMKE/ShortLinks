@@ -32,7 +32,7 @@ type Record struct {
 	IP         *string
 	CreatedAt  time.Time
 	// ActorEmail and UserEmail are the emails of the actor and the affected
-	// user, resolved from users when the row is read (nil when the id is NULL).
+	// user (a workspace's name instead, #0201), resolved from users when the row is read (nil when the id is NULL).
 	ActorEmail *string
 	UserEmail  *string
 }
@@ -44,6 +44,8 @@ type Filter struct {
 	// Email matches rows where either the actor or the affected user has this
 	// email (case-insensitive, exact).
 	Email string
+	// Workspace matches rows recorded for the workspace with this id (#0201).
+	Workspace string
 	// Actions matches rows whose action is any of these values.
 	Actions []string
 	// From is inclusive and To is exclusive, both on created_at.
@@ -65,6 +67,9 @@ func (f Filter) where(first int) (string, []any) {
 	if f.Email != "" {
 		add(`(a.actor_id IN (SELECT id FROM users WHERE lower(email) = lower($N))
 		   OR a.user_id  IN (SELECT id FROM users WHERE lower(email) = lower($N)))`, f.Email)
+	}
+	if f.Workspace != "" {
+		add("a.user_id = (SELECT owner_id FROM workspaces WHERE external_id = $N)", f.Workspace)
 	}
 	if len(f.Actions) > 0 {
 		add("a.action = ANY($N)", f.Actions)
@@ -105,7 +110,9 @@ func (r *Reader) ListAuditLog(ctx context.Context, f Filter, limit, offset int) 
 	const from = ` FROM audit_log a`
 	const join = `
 	   LEFT JOIN users ua ON ua.id = a.actor_id
-	   LEFT JOIN users uu ON uu.id = a.user_id`
+	   LEFT JOIN users uu ON uu.id = a.user_id
+	   LEFT JOIN workspaces wa ON wa.owner_id = a.actor_id
+	   LEFT JOIN workspaces wu ON wu.owner_id = a.user_id`
 
 	// The same filter feeds the count and the page query; the page query's
 	// $1/$2 are limit/offset, so its filter placeholders start at $3.
@@ -118,7 +125,7 @@ func (r *Reader) ListAuditLog(ctx context.Context, f Filter, limit, offset int) 
 	args := append([]any{limit, offset}, fargs...)
 	queryRows, err := r.pool.Query(ctx,
 		`SELECT a.id, a.actor_id, a.user_id, a.action, a.target_type, a.target_id,
-		        a.metadata, host(a.ip_address), a.created_at, ua.email, uu.email`+
+		        a.metadata, host(a.ip_address), a.created_at, COALESCE(wa.name, ua.email), COALESCE(wu.name, uu.email)`+
 			from+join+where+`
 		  ORDER BY a.created_at DESC, a.id DESC
 		  LIMIT $1 OFFSET $2`, args...)

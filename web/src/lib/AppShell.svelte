@@ -22,6 +22,8 @@
   import Link from './Link.svelte';
   import { APP_NAME } from './branding';
   import { navTabs, avatarInitial, isNewLinkShortcut } from './shell';
+  import { workspacesOn } from './workspace';
+  import WorkspaceSwitcher from './WorkspaceSwitcher.svelte';
 
   let { children }: { children: Snippet } = $props();
 
@@ -30,7 +32,11 @@
     void loadPortikoMode();
   });
 
-  const tabs = $derived(navTabs($currentUser?.is_admin === true));
+  // With workspaces on (#0201), data needs an open one, and changes one that is not suspended.
+  const workspace = $derived($currentUser?.workspace);
+  const hasData = $derived(!workspacesOn($currentUser) || workspace !== undefined);
+  const canChange = $derived(hasData && workspace?.suspended !== true);
+  const tabs = $derived(navTabs($currentUser?.is_admin === true, hasData));
   let menuOpen = $state(false);
   let menuWrap = $state<HTMLElement | null>(null);
   let avatarBtn = $state<HTMLButtonElement | null>(null);
@@ -65,7 +71,7 @@
     // Skip key auto-repeat and any open modal dialog (an `n` typed there
     // must not navigate away from it).
     if (e.repeat || document.querySelector('dialog[open], [aria-modal="true"]')) return;
-    if (isNewLinkShortcut(e)) {
+    if (canChange && isNewLinkShortcut(e)) {
       e.preventDefault();
       openNewLink();
     }
@@ -82,8 +88,11 @@
   <header class="shell-inner">
     <Link to="/" class="shell-brand" aria-label="{APP_NAME} home">
       <img src="/favicon.png?v=3" alt="" width="24" height="24" class="brand-mark" />
-      <span class="brand-name">{APP_NAME}</span>
+      <span class="brand-name" class:with-ws={workspace}>{APP_NAME}</span>
     </Link>
+    {#if workspace}
+      <div class="shell-ws"><WorkspaceSwitcher open={workspace} list={$currentUser?.workspaces ?? [workspace]} /></div>
+    {/if}
 
     <nav class="shell-tabs" aria-label="Primary">
       {#each tabs as tab (tab.to)}
@@ -91,6 +100,7 @@
       {/each}
     </nav>
 
+    {#if canChange}
     <!-- A real anchor to #/new (phones, middle-click); on desktop a plain
          click opens the dialog instead (#0158). -->
     <a
@@ -106,6 +116,7 @@
     >
       <span class="plus" aria-hidden="true">+</span><span class="new-label">New link</span>
     </a>
+    {/if}
 
     <div class="avatar-wrap" bind:this={menuWrap}>
       <button
@@ -130,6 +141,11 @@
 </div>
 
 <main class="shell-main" tabindex="-1">
+  {#if workspace?.suspended}
+    <p class="ws-suspended" role="status">
+      <strong>{workspace.name} is suspended.</strong> You can look at everything and export it, but not change anything.
+    </p>
+  {/if}
   {@render children()}
 </main>
 
@@ -160,6 +176,20 @@
   }
   .brand-mark {
     border-radius: 5px;
+  }
+  .shell-ws {
+    display: flex;
+    min-width: 0;
+  }
+  .ws-suspended {
+    /* As wide as the views' own content: 1040px less their side padding. */
+    width: calc(min(1040px, 100%) - 2 * var(--space-4));
+    box-sizing: border-box;
+    margin: var(--space-3) auto 0;
+    padding: var(--space-3) var(--space-4);
+    background: var(--bg-panel);
+    border: var(--border-w) solid var(--border-strong);
+    border-radius: var(--radius);
   }
   .shell-tabs {
     display: flex;
@@ -257,6 +287,19 @@
     /* Row 1: brand grows, then + and the avatar. Row 2: the tab strip. */
     :global(.shell-brand) {
       flex: 1;
+    }
+    /* The workspace takes the brand's words' place and the row's free space. */
+    .brand-name.with-ws {
+      display: none;
+    }
+    :global(.shell-brand:has(.with-ws)) {
+      flex: 0 0 auto !important;
+    }
+    .shell-ws {
+      flex: 1;
+    }
+    .ws-suspended {
+      width: calc(100% - 2 * var(--space-3));
     }
     .new-label {
       display: none;

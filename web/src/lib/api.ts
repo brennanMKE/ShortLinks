@@ -4,6 +4,8 @@
 // `credentials: 'include'`, and throw a typed ApiError on a non-2xx response.
 
 import type { HomeHero, HomeInfo } from './home';
+import { currentUser } from './stores';
+import { lostWorkspace, openWorkspaceId, workspaceHeaders, workspaceHref } from './workspace';
 import { appendFilterValues } from './viewQuery';
 import type { TopContentData } from './campaignLinks';
 import type { LinkPerformance } from './linkReport';
@@ -57,6 +59,19 @@ interface ErrorBody {
   message?: string;
 }
 
+/**
+ * Reacts to the open workspace changing under the page (#0201): when it can no
+ * longer be opened, start over; when it was suspended, say so at once.
+ */
+function noteWorkspaceError(code: string): void {
+  if (lostWorkspace(code) && typeof window !== 'undefined') {
+    // GET /api/me never answers with these, so starting over cannot loop.
+    window.location.assign(workspaceHref(openWorkspaceId()));
+  } else if (code === 'workspace_suspended') {
+    currentUser.update((u) => (u?.workspace ? { ...u, workspace: { ...u.workspace, suspended: true } } : u));
+  }
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -66,7 +81,7 @@ async function request<T>(
   const init: RequestInit = {
     method,
     credentials: 'include',
-    headers: { Accept: 'application/json', ...extraHeaders },
+    headers: { Accept: 'application/json', ...workspaceHeaders(), ...extraHeaders },
   };
   if (body !== undefined) {
     init.headers = { ...init.headers, 'Content-Type': 'application/json' };
@@ -89,6 +104,7 @@ async function request<T>(
   if (!res.ok) {
     const err = parsed as ErrorBody | undefined;
     const message = err?.error ?? err?.message ?? `HTTP ${res.status}`;
+    noteWorkspaceError(err?.error ?? '');
     throw new ApiError(res.status, message, parsed);
   }
 
@@ -773,6 +789,8 @@ export interface AuditPage {
 export interface AuditQuery {
   /** Actor or affected account, by email (case-insensitive, exact). */
   email?: string;
+  /** Workspace id (#0201). */
+  workspace?: string;
   /** Action names; any match. */
   actions?: string[];
   /** RFC 3339 instants: `from` inclusive, `to` exclusive. */
@@ -784,6 +802,7 @@ export interface AuditQuery {
 export function listAudit(page = 1, perPage = 50, query: AuditQuery = {}): Promise<AuditPage> {
   const params = new URLSearchParams({ page: String(page), per_page: String(perPage) });
   if (query.email) params.set('email', query.email);
+  if (query.workspace) params.set('workspace', query.workspace);
   if (query.actions && query.actions.length > 0) params.set('action', query.actions.join(','));
   if (query.from) params.set('from', query.from);
   if (query.to) params.set('to', query.to);

@@ -39,6 +39,8 @@ type HomeHandler struct {
 	activity ActivityFunc
 	now      func() time.Time
 	portiko  bool
+	// workspaces turns activity mode off (#0201).
+	workspaces bool
 
 	mu        sync.Mutex
 	cached    *reports.PublicActivity
@@ -57,6 +59,13 @@ func NewHomeHandler(store homeSettingsReader) *HomeHandler {
 // screens at runtime (#0133). It is a fixed boolean for the life of the process.
 func (h *HomeHandler) WithPortiko(on bool) *HomeHandler {
 	h.portiko = on
+	return h
+}
+
+// WithWorkspaces turns activity mode off when on (#0201): it lists link titles
+// from the whole site, which would show one workspace's links to everybody.
+func (h *HomeHandler) WithWorkspaces(on bool) *HomeHandler {
+	h.workspaces = on
 	return h
 }
 
@@ -208,7 +217,7 @@ func (h *HomeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		About:                vals[settingHomeAbout],
 		Portiko:              h.portiko,
 	}
-	if validHomeMode(resp.Mode) != nil {
+	if validHomeMode(resp.Mode) != nil || (h.workspaces && resp.Mode == homeModeActivity) {
 		resp.Mode = homeModeDefault
 	}
 	if resp.Mode == homeModeActivity && h.activity != nil {

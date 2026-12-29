@@ -45,14 +45,16 @@ func seed() error {
 		return err
 	}
 
-	key, err := ensureTestLink(ctx, pool, adminID)
-	if err != nil {
-		return err
-	}
-
 	fmt.Printf("Seed admin: %s (id=%d)\n", email, adminID)
-	// The link is printed under this instance's own BASE_URL (#0196).
-	fmt.Printf("Seed link: %s -> %s\n", qr.ShortURL(cfg.BaseURL, key), seedDestination)
+	// With workspaces on (#0201) a link needs a workspace, and there is none yet.
+	if !cfg.WorkspacesEnabled {
+		key, err := ensureTestLink(ctx, pool, adminID)
+		if err != nil {
+			return err
+		}
+		// The link is printed under this instance's own BASE_URL (#0196).
+		fmt.Printf("Seed link: %s -> %s\n", qr.ShortURL(cfg.BaseURL, key), seedDestination)
+	}
 	if cfg.PortikoActive() {
 		fmt.Println("Hint: sign in through Portiko with this same verified email; the first sign-in links the account (\"Recover account\" is not available).")
 	} else {

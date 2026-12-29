@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,9 +31,11 @@ func (s *Store) ResolveByKey(ctx context.Context, key string) (Resolution, error
 	var r Resolution
 	var expiresAt *time.Time
 	err := s.pool.QueryRow(ctx,
-		`SELECT destination_url, active, expires_at, denied_reason
-		   FROM links
-		  WHERE key = $1`,
+		// A workspace whose links were stopped (#0201) reads as inactive.
+		`SELECT l.destination_url, l.active AND COALESCE(w.links_live, TRUE), l.expires_at, l.denied_reason
+		   FROM links l
+		   LEFT JOIN workspaces w ON w.owner_id = l.user_id
+		  WHERE l.key = $1`,
 		key,
 	).Scan(&r.DestinationURL, &r.Active, &expiresAt, &r.DeniedReason)
 	switch {
@@ -57,7 +60,8 @@ func (s *Store) FallbackURLByKey(ctx context.Context, key string) (string, error
 		`SELECT COALESCE(NULLIF(l.fallback_url, ''), NULLIF(c.default_fallback_url, ''))
 		   FROM links l
 		   LEFT JOIN campaigns c ON c.id = l.campaign_id
-		  WHERE l.key = $1 AND l.denied_reason = 0`,
+		   LEFT JOIN workspaces w ON w.owner_id = l.user_id
+		  WHERE l.key = $1 AND l.denied_reason = 0 AND COALESCE(w.links_live, TRUE)`,
 		key,
 	).Scan(&fb)
 	switch {
@@ -85,6 +89,7 @@ type keyResolver interface {
 	Get(key string) (*cache.CachedLink, bool)
 	Set(key string, link *cache.CachedLink)
 	SetNegative(key string)
+	Delete(key string)
 }
 
 // keyLookup is the slice of *Store the Resolver uses to fall back to the DB on a
@@ -103,6 +108,22 @@ type keyLookup interface {
 type Resolver struct {
 	cache keyResolver
 	store keyLookup
+	// evictions counts EvictAll calls. A lookup that was reading the database
+	// while one ran may have read the old state, so it drops what it cached.
+	evictions atomic.Int64
+}
+
+// EvictAll drops keys from the cache after a change to many links at once, such
+// as stopping a workspace's links (#0201). A lookup already in flight cannot
+// put the old state back.
+func (r *Resolver) EvictAll(keys []string) {
+	r.evictions.Add(1)
+	if r.cache == nil {
+		return
+	}
+	for _, k := range keys {
+		r.cache.Delete(k)
+	}
 }
 
 // NewResolver constructs a Resolver over the redirect cache and the link store.
@@ -138,6 +159,7 @@ func (r *Resolver) Resolve(ctx context.Context, key string) (cache.CachedLink, b
 		}
 	}
 
+	seen := r.evictions.Load()
 	res, err := r.store.ResolveByKey(ctx, key)
 	switch {
 	case errors.Is(err, ErrLinkNotFound):
@@ -160,6 +182,9 @@ func (r *Resolver) Resolve(ctx context.Context, key string) (cache.CachedLink, b
 	if r.cache != nil {
 		e := entry
 		r.cache.Set(key, &e)
+		if r.evictions.Load() != seen {
+			r.cache.Delete(key)
+		}
 	}
 	return entry, true, nil
 }

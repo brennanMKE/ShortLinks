@@ -2,6 +2,7 @@
 // presets (per-browser localStorage) and the Idempotency-Key for a submit.
 // Pure, with an injectable Storage so they unit-test without a DOM.
 
+import { openWorkspaceId } from './workspace';
 import { emptyBatchChannelRow, type BatchChannelRow } from './campaigns';
 
 /** The grid's editable columns, in tab order. `title` is shared, not a column. */
@@ -73,6 +74,12 @@ export function stripHeaderRow(matrix: string[][]): string[][] {
 
 export const PRESET_KEY = 'shortlinks.batchChannels';
 
+/** Remembered per workspace (#0201), under the plain key when there is none. */
+function presetKey(): string {
+  const id = openWorkspaceId();
+  return id ? `${PRESET_KEY}.${id}` : PRESET_KEY;
+}
+
 /** A remembered channel: source and medium only (label and placement are per-content). */
 export interface ChannelPreset {
   utm_source: string;
@@ -90,7 +97,7 @@ function store(s?: Storage): Storage | null {
 /** The channels of the last batch this browser created; [] when none or unreadable. */
 export function loadChannelPreset(s?: Storage): ChannelPreset[] {
   try {
-    const raw = store(s)?.getItem(PRESET_KEY);
+    const raw = store(s)?.getItem(presetKey());
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -120,7 +127,7 @@ export function saveChannelPreset(rows: BatchChannelRow[], s?: Storage): void {
   }
   try {
     if (preset.length === 0) return;
-    store(s)?.setItem(PRESET_KEY, JSON.stringify(preset));
+    store(s)?.setItem(presetKey(), JSON.stringify(preset));
   } catch {
     /* storage blocked or full: the preset is a convenience */
   }

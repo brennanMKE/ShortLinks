@@ -10,6 +10,8 @@
   are shown as they come.
 -->
 <script lang="ts">
+  import { currentUser } from './stores';
+  import { workspacesOn } from './workspace';
   import { onMount, onDestroy } from 'svelte';
   import Button from './Button.svelte';
   import Panel from './Panel.svelte';
@@ -220,7 +222,8 @@
 
   <fieldset class="modes">
     <legend class="field-name">Mode</legend>
-    {#each HOME_MODES as m (m.value)}
+    <!-- Activity shows link titles to everyone, so the server refuses it with workspaces on (#0201). -->
+    {#each HOME_MODES.filter((m) => m.value !== 'activity' || !workspacesOn($currentUser)) as m (m.value)}
       <label class="mode">
         <input type="radio" name="home-mode" value={m.value} bind:group={draft.mode} />
         <span>{m.label}</span>

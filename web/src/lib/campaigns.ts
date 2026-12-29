@@ -2,6 +2,7 @@
 // (#0103). Same discipline as utm.ts/charts.ts/linkDetail.ts — every function
 // here is unit-testable without a DOM or Svelte; see campaigns.test.ts.
 
+import { withWorkspace } from './workspace';
 import type { Campaign, CampaignStatus, DayBucket, CampaignStats, CampaignWithCounts, Link, LinkBucket, PlacementBucket, UTMBucket } from './types';
 import { shortUrl } from './links';
 import { sortBuckets } from './linkDetail';
@@ -410,9 +411,9 @@ export function copyAllShortUrlsText(links: Pick<Link, 'key'>[]): string {
  */
 export function campaignQrZipUrl(slug: string, keys?: string[]): string {
   const base = `/api/campaigns/${encodeURIComponent(slug)}/qr.zip`;
-  if (!keys || keys.length === 0) return base;
+  if (!keys || keys.length === 0) return withWorkspace(base);
   // Repeated params hold whole values (#0187), so no key needs escaping beyond URL encoding.
-  return `${base}?${keys.map((k) => `keys=${encodeURIComponent(k)}`).join('&')}`;
+  return withWorkspace(`${base}?${keys.map((k) => `keys=${encodeURIComponent(k)}`).join('&')}`);
 }
 
 /** The server's cap on the qr.zip `keys` filter (#0191). */
@@ -434,7 +435,7 @@ export const MAX_QR_ZIP_KEYS = 200;
  * campaignQrZipUrl's doc comment gives — no fetch/blob plumbing needed.
  */
 export function campaignExportCsvUrl(slug: string, tz: string): string {
-  return `/api/campaigns/${encodeURIComponent(slug)}/export.csv?tz=${encodeURIComponent(tz)}`;
+  return withWorkspace(`/api/campaigns/${encodeURIComponent(slug)}/export.csv?tz=${encodeURIComponent(tz)}`);
 }
 
 // ── Message formatting ──────────────────────────────────────────────────

@@ -9,6 +9,7 @@
 
 import { parseHash, redirectTargetFrom } from './routing';
 import type { HomeInfo } from './home';
+import { openWorkspaceId, workspaceHref } from './workspace';
 
 export const PORTIKO_LOGIN_PATH = '/auth/portiko/login';
 export const PORTIKO_LOGOUT_PATH = '/auth/logout';
@@ -30,15 +31,16 @@ export function isPortiko(info: HomeInfo | null | undefined): boolean {
  * included, comes back as `/#/route?query`. On the login route itself the
  * target is its own `redirect` param, so landing on /login?redirect=/campaigns/x
  * still returns to /campaigns/x.
+ * The workspace in the page's address comes along (#0201).
  */
-export function returnToFromHash(hash: string): string {
+export function returnToFromHash(hash: string, workspace = openWorkspaceId()): string {
   const { path, query, rawQuery } = parseHash(hash);
   if (path === '/login') {
     const target = redirectTargetFrom(query);
-    return target === '/' ? '/' : `/#${target}`;
+    return workspaceHref(workspace, target === '/' ? '' : `#${target}`);
   }
-  if (path === '/') return '/';
-  return `/#${path}${rawQuery ? `?${rawQuery}` : ''}`;
+  if (path === '/') return workspaceHref(workspace, '');
+  return workspaceHref(workspace, `#${path}${rawQuery ? `?${rawQuery}` : ''}`);
 }
 
 /** URL that starts a sign-in (or, with `create`, opens Portiko on account creation) and comes back to `hash`. */

@@ -41,7 +41,7 @@ type Caller struct {
 
 func (h *Handler) newCaller(r *http.Request, u *middleware.AuthUser) *Caller {
 	return &Caller{
-		UserID:        u.ID,
+		UserID:        u.OwnerID(),
 		Email:         u.Email,
 		TokenID:       u.APITokenID,
 		TokenName:     u.APITokenName,
